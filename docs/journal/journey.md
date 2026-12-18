@@ -1,0 +1,33 @@
+﻿# Journey
+
+## 2026-12-18 | Designing the experiment handoff [Proposed]
+
+Reviewed local snapshots of hjepa_agent (30b9d92) and agent_world (26f813a). Evidence below comes from documents and source inspection. No experiments were rerun.
+
+| Evidence in the reference repositories | Consequence for this design |
+| --- | --- |
+| agent_world docs/journal/world-spec.md and tests/test_floor.py connect a directional shortcut to checks for orientation, seed determinism and motion visibility. | Specify both the unwanted shortcut and the useful signal that must survive. Test both. |
+| hjepa_agent docs/journal/stage1-plan.md lists reuse choices. stage1-spec.md adds a consensus snapshot and data contract after earlier proposals. | Keep the development rationale separate. Deliver one complete executable revision. |
+| hjepa_agent scripts/train.py checks real training steps and checkpoint recovery. A missing resume checkpoint can start fresh. | Define explicit recovery behavior. Require proof of restored state before counting a resumed run. |
+| hjepa_agent tests/test_gate.py exercises collapse, weak probes and missing baselines. | Test rejection paths. Missing evidence cannot pass a scientific criterion. |
+| hjepa_agent docs/journal/intentions.md INT-99 through INT-103 and cloud-iterations.md document the map-floor campaign. | Pin upstream changes, keep old controls, compare seeds and specify continuation criteria before seeing outcomes. |
+| The campaign reported flat probes and weak localization. world-model-gaps.md G11 proposes competing explanations and a discriminating test. | Separate successful completion from hypothesis support. Close with a testable follow-up. |
+| agent_world docs/journal/principles.md pivots and hjepa_agent INT-101 supersede older publication guidance in dev-workflow.md. | Date decisions and name the superseded rule. Preserve private material separately. |
+
+**C1.** Historical instructions disagree about branches and journal publication. Proposed default follows the later owner decisions for review and scanning.
+
+**C2.** A separate code-only clone solved an existing publication-history problem. Start with one clean repository and excluded private artifacts.
+
+**Q1.** Should implementation live alongside specifications? Proposed default is yes, with pinned external code when a study requires it.
+
+The local target had no commits on main at inspection. Remote state was not verified. No Git setup was changed.
+
+## 2026-12-18 | Evidence before experiment design [Owner]
+
+The owner requested skeptical, proactive prior-work research across Codex sessions. Added project guidance, a reusable research record and evidence requirements for specifications. A review can close a question without opening an experiment. The wider development workflow remains proposed.
+
+## 2026-12-18 | Mediated experiment development [Owner]
+
+The research session checks current repository standards on every change, reviews returned evidence and proposes one increment at a time. The owner relays decisions and specifications. The coding session handles implementation and project execution. Preserve the rationale and verification alongside each base specification or increment.
+
+[Development practices](engineering-study.md) records how the reference implementations inform these checks. The initial local repository had no commits and the remote advertised no branches. The initial documentation establishes the workflow only. No experiment has been approved or launched.
