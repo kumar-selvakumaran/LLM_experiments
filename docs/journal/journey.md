@@ -31,3 +31,11 @@ The owner requested skeptical, proactive prior-work research across Codex sessio
 The research session checks current repository standards on every change, reviews returned evidence and proposes one increment at a time. The owner relays decisions and specifications. The coding session handles implementation and project execution. Preserve the rationale and verification alongside each base specification or increment.
 
 [Development practices](engineering-study.md) records how the reference implementations inform these checks. The initial local repository had no commits and the remote advertised no branches. The initial documentation establishes the workflow only. No experiment has been approved or launched.
+
+## 2026-12-18 | DEV-001. One lifecycle for all contributors [Owner]
+
+Use the same standards for a given change and assigned authority regardless of contributor identity. The [development lifecycle](../development.md) is the shared engineering guide. [CONTRIBUTING.md](../../CONTRIBUTING.md) holds the experiment responsibilities previously recorded in the tool entry point. The two tool entry files direct contributors to those same documents. A checkout contains the complete policy without personal tools.
+
+The first local change uses docs/development-lifecycle from f94d38b. The remote advertised no branches at inspection. The proposed first publication retains the existing root as common ancestry. Integration setup, hosted enforcement and publication remain owner decisions. There is no executable suite in this documentation-only revision.
+
+Review cases include the initial local branch, an independent fix, a dependent PR, a failed check and a post-merge correction. The documentation checks cover entry-point parity, links, unresolved fields, privacy, scope and whitespace. Future changes should revise the shared guide once and append the superseding decision here.

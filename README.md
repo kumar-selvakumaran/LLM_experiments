@@ -1,10 +1,10 @@
-﻿# LLM experiments | Proposed workflow
+# LLM experiments
 
 Each experiment gets one versioned specification that a fresh coding session can implement, test and evaluate without chat history.
 
 ## Before opening an experiment
 
-Follow [session instructions](AGENTS.md). Use the [research record](templates/research.md) to document prior work and unresolved questions under `research/<topic>/`. If earlier evidence settles the decision, report it and stop there. Otherwise explain why the proposed test is the smallest one that can resolve the uncertainty.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [development lifecycle](docs/development.md) before changing the repository. Use the [research record](templates/research.md) to document prior work and unresolved questions under `research/<topic>/`. If earlier evidence settles the decision, report it and stop there. Otherwise explain why the proposed test is the smallest one that can resolve the uncertainty.
 
 ## Where things belong
 
@@ -28,14 +28,14 @@ experiments/
 src/                                    Shared implementation when needed
 tests/                                  Shared tests and experiment-specific cases
 scripts/                                Thin executable entry points
-outputs/E001/v001/R001/                 Local raw evidence, excluded from Git
+outputs/E001/v001/R001/                 Local evidence, exclude before use
 scratch/                                Probes and private human-run steps
 ```
 
 Start at the named specification. Read its referenced inputs at the same revision. The journal explains decisions and never silently overrides a frozen protocol.
 
-- This session owns experiment design, ambiguity resolution and the [specification](templates/spec.md).
-- Execution sessions own implementation, verification, run records and reports within the specified scope.
+- The research author owns experiment design, ambiguity resolution and the [specification](templates/spec.md).
+- Implementation authors own implementation, verification, run records and reports within the specified scope.
 - The owner resolves scientific pivots, reviews changes and decides whether to authorize paid work.
 - Use one repository initially. Pin external implementations by full commit and include their interface contracts.
 - Keep one source for each value. If a matrix exists, the specification defines its schema and references its rows.
@@ -54,23 +54,9 @@ Start at the named specification. Read its referenced inputs at the same revisio
 
 A corrected implementation gets a new attempt and a documented impact assessment. A changed scientific choice gets a new complete revision before further runs. Mark post-result changes exploratory and specify fresh confirmation data where required.
 
-## Development conventions
-
-- Use uv, a project lockfile, explicit configuration, portable paths and established libraries. Keep expensive features opt-in.
-- Keep downloads under project data/ or assets/. Set cache paths explicitly in config.py.
-- Before implementation, exclude secrets, environments, caches, data, assets, outputs and scratch from Git and Docker contexts.
-- Probe in scratch/ with saved output. Preserve necessary evidence in durable storage with retrieval instructions and checksums.
-- Use separate worktrees for concurrent writers. Reserve distinct attempt IDs and output paths before launch.
-- Once integration exists, use docs/, feature/ or fix/ branches from develop. Stack dependent PRs and retarget after merge.
-- Make small atomic commits with intent and accurate attribution. Run uv run pytest before each code commit and push.
-- Verify documentation links, examples and manifests independently. Record checks unavailable in a documentation-only repository.
-- PRs describe what changed, why, checks and uncovered risks. Owner reviews and merges. No force pushes or branch deletion.
-- Scan for secrets and identifying details before sharing. Keep private machine instructions under scratch/hitl/.
-- Specify paid commands and cleanup in advance. Follow the agreed human-run workflow. A frozen design alone grants no spend.
-
 ## Reference notes
 
-See the [initial study](docs/journal/journey.md). These conventions are proposed. No branch protection, automation or remote setup is implied.
+See the [initial study](docs/journal/journey.md). The [development lifecycle](docs/development.md) defines the working rules. Hosted protections and remote setup require separate verification.
 
 ## Owner-mediated iterations
 
