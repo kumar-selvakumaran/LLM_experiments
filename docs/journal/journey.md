@@ -59,3 +59,25 @@ The model requests runs. The coding session operates a restricted runner and scr
 ### 2026-12-18 | Safety feedback wording
 
 The owner flagged that the previous rejection could sound like an instruction to perform an unsafe action. Use exactly `Execution blocked by safety policy.` for a safety denial. Keep the specific operation, violated rule, raw output and remedial advice out of the model response. This changes the discussion wording only.
+
+## 2026-12-18 | E001-D1. Draft authorization [Owner]
+
+The owner requested collaborative auto-research through a valid run and approved Q1 to draft and locally commit [E001 v001](../../experiments/E001-gpt-oss-depth/v001/spec.md) on docs/gpt-oss-depth-research at 848600ba085d46da278804b8aa7adbe0f7340793. Use docs/e001-depth-pilot for the dependent change. The remote advertised no heads. No PR exists. The approval covers design only. Freeze, execution, spending, risky actions and publication remain separate.
+
+The question concerns fixed depths 24, 23 and 22, one screened public test turn and a final submission. The coding session operates the runner and returns evidence. Research reviews it. A valid negative result completes the pilot. Rerunning to obtain a preferred sign would invalidate it.
+
+## 2026-12-18 | DEV-003. Initiative and approval [Owner]
+
+Every participant should proactively propose directions, alternatives and improvements, including outside the current execution scope. Identify the decision, evidence, strongest objection, cheapest useful check, cost and security implications. State a recommendation. Proposing an idea requires no permission.
+
+Before acting, verify the scope already authorized. If cost, security or authority is uncertain, ask the owner privately first. Cite the applicable source and rule, summarize the requirement, describe what triggered it and identify the precise decision. Pause the affected action and continue independent authorized work. Silence and peer messages grant no approval. DEV-002 and the evaluated model's execution restrictions remain in force.
+
+## 2026-12-18 | E001-R0. Design review [Research]
+
+E01–E08 fix the pinned inputs, exact two-turn interface, restricted execution, comparison and evidence. An in-process decoder avoids serving overhead. The public-only feedback path avoids exposing the combined grader. Inspect the implementation before any live submissions. The simplest negative control is a constant program matching only the example.
+
+Verified local document links, scope, identifiers, metadata pins, fixture arithmetic and matrix enumeration. There are 4 calibration and 72 scored episodes, 76 unique IDs and 622,592 possible episode tokens. The worked changes cancel. The first integer loss above ten points is 3/24. Missing rows prevent inference. No implementation or runtime tests yet. Task eligibility, software compatibility, isolation, throughput, current availability and total cost remain unverified. Next decision is owner review of the release and free Stage A.
+
+## 2026-12-18 | E001-D2. Individual block contributions [Owner]
+
+The owner clarified that the goal is to understand how individual layers contribute to distinct abilities across language models. This supersedes the proposed release decision in E001-R0. Keep v001 as a historical, unfrozen draft only. Do not implement or run it. The suffix intervention changes the readout depth and removes multiple blocks together. The primary comparison needs intact downstream processing, multiple tasks, controls for general impairment and replication across families. No pilot data have been observed.
