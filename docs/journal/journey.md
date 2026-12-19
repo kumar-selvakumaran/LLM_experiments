@@ -112,3 +112,7 @@ Coding author reported PR #6 closure, owner removal of the Lambda evidence files
 ## 2026-12-19 | E002 viewer projection and exclusion overlays [Owner/Research]
 
 Owner requested dotted nearest-curve segments and dotted exclusion-neighborhood circles around submitted points, plus meaningful dashboard details. Added [I001 viewer-only incremental proposal](../../experiments/E002-contour-depth/reports/v001/reviews/I001.md): certified-nearest representative projection, separate Euclidean distance and algebraic residual, exact r-circle and violation semantics, equal aspect, readable overlays, point table and synchronized playback. Human-only derived data, no model-facing or scientific change. Frozen base unchanged. Await peer feasibility review and exact approval of incremental viewer requirements; authorized base build continues.
+
+## 2026-12-19 | E002 I001 feasibility and illustrative design review [Research/Coding]
+
+Coding review found viewer enhancement feasible, no blockers, with F1 (distance gap cannot certify equal endpoint-coordinate error on arbitrary curves) and F2 (require every evaluable finite point, not a subset). Clarify projection certificate and sidecar placement, retain analytic-circle endpoint checks, estimated 2–5 minutes CPU remains unmeasured. Owner requested visual review before approval. Generated a standalone illustrative synthetic quartic overlay in ignored local scratch, without running project code or claiming benchmark evidence. Frozen Stage A base spec unchanged; viewer increment approval still pending.
