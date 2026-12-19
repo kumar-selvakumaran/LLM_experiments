@@ -160,3 +160,7 @@ Owner directly selected "Approve dispatch correction and regression (Recommended
 ## 2026-12-19 | E002 candidate server and budget-accounting research [Research]
 
 Recorded public-source feasibility research for a future B proposal in [agentic layer ablation research](../../research/agentic-layer-ablation/2026-12-19.md#2026-12-19--candidate-serving-and-token-accounting-preflight-research). Candidate vLLM v0.30.0 supports an Olmo3 tool parser and chat tokenization endpoint; tagged loader evidence means config-only suffix removal needs verification. Exact tensor filtering, matched backend, tokenizer usage parity, termination classification, driver/cache fit and throughput remain preflight checks. No software install, weights transfer, model execution, new protocol or cost authorized. Await A002 and owner walkthrough.
+
+## 2026-12-19 | E002 model-selected multiple-call proposal [Research/Coding]
+
+Coding author requested multi-call handling change and 180 min cumulative local automated-verification cap (a-talk 20261219T230856Z). Reported owner choices require direct confirmation. Proposed [I006](../../experiments/E002-contour-depth/reports/v001/reviews/I006.md) permits independent sequential evaluation in emitted order of valid calls from a single model response, retains all generic denials and counters, removes restrictive flag, and revises controls and evidence. Prompt and per-submission scoring unchanged. No changed protocol authorization or cap increase until exact approval. A001 remains immutable, A002 pending.
