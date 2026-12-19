@@ -96,3 +96,7 @@ Frozen normative file: experiments/E002-contour-depth/v001/spec.md
 Frozen revision: a544ad22bbe6d178f03f9c8c416aaa84841b975d
 Frozen SHA-256: a464f5a961cca2018d553e2577a2485e978a5055c2e62904e7d6aa1d59cf461c
 Stage: A; authorized zero new charges, <=2147483648 bytes dependency/image transfer, <=10737418240 bytes incremental disk, <=120 minutes cumulative automated verification. No weight downloads or real model calls. Coding author may create local feature/e002-contour-stage-a from this approval commit, use own worktree, implement A01–A08, run the specified tests and scripted local demonstration, and return complete evidence. New PRs, shared branches, real inference, prompt acceptance, analysis freeze and paid stages remain separate owner decisions. Preserve frozen spec bytes. Stop on safety, certificate or resource gate failures and report evidence. No experiment code execution by research.
+
+## 2026-12-19 | E002 trajectory analysis methods [Research]
+
+While the authorized Stage A implementation proceeds, reviewed COCO anytime assessment, empirical attainment functions and Agentic BBO's trajectory evaluation. Added [research follow-up](../../research/agentic-layer-ablation/2026-12-19.md) with candidate post-run human views, independent unit, stopping and missing-data distinctions. The exact Stage A spec digest remains unchanged. No new metric, scientific comparison, prompt, implementation change or paid stage authorized.
