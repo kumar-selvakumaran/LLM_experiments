@@ -116,3 +116,7 @@ Owner requested dotted nearest-curve segments and dotted exclusion-neighborhood 
 ## 2026-12-19 | E002 I001 feasibility and illustrative design review [Research/Coding]
 
 Coding review found viewer enhancement feasible, no blockers, with F1 (distance gap cannot certify equal endpoint-coordinate error on arbitrary curves) and F2 (require every evaluable finite point, not a subset). Clarify projection certificate and sidecar placement, retain analytic-circle endpoint checks, estimated 2–5 minutes CPU remains unmeasured. Owner requested visual review before approval. Generated a standalone illustrative synthetic quartic overlay in ignored local scratch, without running project code or claiming benchmark evidence. Frozen Stage A base spec unchanged; viewer increment approval still pending.
+
+## 2026-12-19 | E002 interactive viewer requirements [Owner/Research]
+
+After reviewing the illustrative overlay design, owner explicitly asked for zoom and applicable interactive plotting/UI principles. Added A06-V5 to proposed I001: geometry wheel zoom/drag pan, zoom buttons, reset/fit domain/points/point-neighborhood, maintained equal aspect, viewport lifecycle, point and timeline selection, linked transcript/details, accessible keyboard controls, and responsive layout with interaction evidence. These supplement the already proposed dotted overlays. Owner approval of the exact revised increment remains pending; no model-facing, scientific, or resource changes.
