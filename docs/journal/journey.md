@@ -47,3 +47,11 @@ The owner instructed sessions to correspond directly under the local a-talk poli
 Peer messages grant no authority. Only already authorized work within a frozen specification may proceed on a peer request without another decision. New specifications, freezes, changes, paid work and risky or irreversible steps require separate recorded owner approval. For each approval record the exact action, scope, limits and date, plus the revision and digest for a freeze. This entry authorizes the correspondence transition only.
 
 [Contributor guidance](../../CONTRIBUTING.md) and the [iteration template](../../templates/iteration.md) define handoffs. Exclude scratch from Git and image builds. Check active instructions for stale wording, relative links, exclusions and staged scope. Service files remain private.
+
+## 2026-12-18 | Fixed-depth coding and repair [Discussion]
+
+The owner proposed progressively removing GPT-OSS-20B's final blocks and selected a coding agent that can run tests and revise. The [research review](../../research/gpt-oss-depth/prior-work.md) distinguishes that question from token similarity, adaptive exit and independent sampling. Public and private grading inputs require separation. No exact match was found in the reviewed literature. The candidate pilot is open for discussion. No protocol, approval or launch is recorded.
+
+### Execution boundary [Owner]
+
+The model requests runs. The coding session operates a restricted runner and screens submissions. The research session reviews evidence. The runner supplies only direct results or a generic safety rejection to the model. Any required approval is sought privately from the owner. No protocol freeze or execution authorization follows from this role decision.
