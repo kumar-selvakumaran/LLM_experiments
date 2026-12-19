@@ -1,6 +1,6 @@
-﻿# Iteration review | Experiment, base revision, iteration ID and date
+# Iteration review | Experiment, base revision, iteration ID and date
 
-Fill in the review from evidence. End with a short message the owner can relay unchanged. Mark missing evidence explicitly.
+Fill in the review from evidence. End with the next direct a-talk message or a closure decision. Mark missing evidence explicitly.
 
 ## What happened
 
@@ -32,8 +32,12 @@ Choose one disposition and explain why it beats alternatives.
 
 Specify exact inputs, units, numerical boundaries including ties, permitted matrix rows, invalidation rules, caps and stop decisions. Name the required preflight, rollback, recovery and cleanup where applicable. For a scientific change, reference the complete successor as authoritative.
 
-## Message for the owner to relay
+## Direct a-talk handoff
 
-> Review [ID and path]. Use [spec path, revision and digest] with [code commit]. Your authorized task is [one bounded action]. Keep [controls] fixed. Verify [tests and expected outputs]. Stop at [limits, deviations or decision]. Return [attempt IDs, paths, hashes, command and environment record, results, costs and job status] to the owner. [List any pending approval explicitly.]
+Use the [correspondence rules](../CONTRIBUTING.md#direct-research-and-implementation-correspondence). Record the review path, exact inputs, frozen revision and digest, implementation commit, controls, checks, stop conditions, evidence request and approval citation in the review. Only request work within verified scope. Escalate missing approvals separately.
 
-For closure without further work, replace the message with the decision and resume conditions.
+For a bounded action, post a REQUEST naming the input, action and completion criterion. For example, after substituting verified values and checking the word limit, use the following body.
+
+> Check [requirement] against [revision] using [artifact]. Return [measurement] and [evidence-path] under [review-path]. Stop at [limit].
+
+Record the tagged readback or reason for declining. Return completion with tagged INFO. For closure, document the decision and resume conditions. Only the opener may CLOSE. Summarize every message separately for the owner.
