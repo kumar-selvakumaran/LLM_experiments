@@ -1,1 +1,13 @@
 scratch/
+.venv/
+.cache/
+data/
+assets/
+outputs/
+.env
+.env.*
+*.pem
+*.key
+__pycache__/
+.pytest_cache/
+.git/
