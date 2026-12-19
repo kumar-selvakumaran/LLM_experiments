@@ -111,3 +111,22 @@ PROJECT_POLICY.md authority (20261219T0125Z) permits automatic deletion of merge
 ## 2026-12-18 | E001-D4. Hybrid execution split [Owner]
 
 The owner selected hybrid local build and Lambda preflight/sweep, approving free local Stage A. Fixtures and implementation run on the laptop, USD 0 new charges, up to 120 minutes, 2 GiB additional dependency downloads and 10 GiB new disk. Checkpoint inference shall run on one Lambda A100 40 GB after separate paid approval. Proposed B/C ceiling three billed hours and USD 10 all-in, subject to availability, measured throughput, security, evidence sync and owner teardown. Lambda single A100 list rate on review was USD 1.99/hour, so three hours cost USD 5.97 before tax or extras. See https://lambda.com/pricing. Actual account quote and throughput remain unverified. Local resources support Stage A. B01–B05 scientific design is unchanged from 4ed4201. B06/B07 specify the selected device and cost boundary. Stage A authorized. B/C paid steps remain proposed. Record exact freeze and Stage A approval limits in the next entry after verifying this commit.
+
+## E001-v002-A
+
+2026-12-18 [Owner approval recorded by research author]. The owner selected "Hybrid: local build, Lambda preflight and sweep (Recommended)" in response to the question specifying free local Stage A authorization. This follows E001-D4. Freeze the exact E001 v002 file at the commit and SHA-256 below for implementation and free local verification only. B/C paid actions, checkpoint downloads and cloud operations require separate recorded approval. Implementation author may perform authorized fixes and tests within this frozen scope. Owner approval comes from the actual session reply, not a peer instruction.
+
+```json
+{
+  "approval_id": "E001-v002-A",
+  "stage": "A",
+  "spec_commit": "1746cfe8199a57edd79e291aa3feb5457a9b5760",
+  "spec_sha256": "a91e3d30688d0e622f4a938c187f49e463919d74b4435eed429005722aa7719d",
+  "max_new_charges_usd": 0,
+  "max_elapsed_minutes": 120,
+  "max_download_bytes": 2147483648,
+  "max_disk_bytes": 10737418240,
+  "max_forwards": 0,
+  "approved": true
+}
+```
