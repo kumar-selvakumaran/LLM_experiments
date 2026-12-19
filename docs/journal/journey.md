@@ -1,4 +1,4 @@
-﻿# Journey
+# Journey
 
 ## 2026-12-18 | Designing the experiment handoff [Proposed]
 
@@ -156,3 +156,7 @@ Owner directly confirmed "Approve the reviewed prototype as-is; keep projection 
 ## E002-I005-A05 approved protocol-preserving dispatch correction [Owner] | 2026-12-19
 
 Owner directly selected "Approve dispatch correction and regression (Recommended)" following independently verified peer diagnostic: 2 duplicate-counter and 11 reorder trials per 2000 forced-switch runs, no observed overshoot; three normal real-path mock runs correct. Approved I005 revision 4bc2121a6bcccde0eb1662572501f5ea272785f1, SHA-256 40a4eadba79d286e5e2f16d377f1ecc01b81f97dfcc20f63363b4879a3893367. Assign call admission/counters in raw emitted order before dispatch; serialize outcome/evidence ordering, atomic rejection and overflow unchanged. Reproduce and demonstrate correction with deterministic scheduling tests, forced/default switch regression and repeated real-path controls. Fix within original CPU-only Stage A scope, cumulative limits and zero cost. Earlier diagnostic pause superseded for this fix, not a broader real-run authorization. Preserve A001 and all evidence. A002 verifies both approved increments, with code and exact digests. Context-budget and finish_reason reconciliation remain separate B preflight concern.
+
+## 2026-12-19 | E002 candidate server and budget-accounting research [Research]
+
+Recorded public-source feasibility research for a future B proposal in [agentic layer ablation research](../../research/agentic-layer-ablation/2026-12-19.md#2026-12-19--candidate-serving-and-token-accounting-preflight-research). Candidate vLLM v0.30.0 supports an Olmo3 tool parser and chat tokenization endpoint; tagged loader evidence means config-only suffix removal needs verification. Exact tensor filtering, matched backend, tokenizer usage parity, termination classification, driver/cache fit and throughput remain preflight checks. No software install, weights transfer, model execution, new protocol or cost authorized. Await A002 and owner walkthrough.
