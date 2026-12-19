@@ -132,3 +132,7 @@ Owner directly accepted the illustrated interactive controls with single-page/no
 ## 2026-12-19 | E002 spatial trajectory comparison proposal [Owner/Research]
 
 Owner suggested submission slider with previous/next n faded point-cloud shadows to see spatial evolution, then explicitly requested that the coding expert suggest a more suitable method if available. Added [I002 proposed outcome and design](../../experiments/E002-contour-depth/reports/v001/reviews/I002.md) after reviewing temporal-visualization comparison literature. Goal is quick snapshot navigation and spatial comparison in single-screen viewer; ghosts are a suggested implementation, with no inferred correspondence between point indices. Await coding expert proposal and owner confirmation of chosen design. Approved base and I001 continue unchanged.
+
+## 2026-12-19 | E002 I002 trajectory expert recommendation [Research/Coding]
+
+Coding expert proposed slider plus optional playback, small fading previous-batch ghosts and exact-coordinate difference counts (a-talk 20261219T185637Z). Refined I002 proposes slider/play, paused default, independently adjustable 0–3 past and future point clouds, true attempt-gap fading, clear current snapshot, and no required coordinate-equality count or inferred point identity. This supports owner's bidirectional comparison intent and avoids screen clutter. Await owner confirmation.
