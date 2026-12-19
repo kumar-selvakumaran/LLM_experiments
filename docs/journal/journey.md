@@ -81,3 +81,9 @@ Verified local document links, scope, identifiers, metadata pins, fixture arithm
 ## 2026-12-18 | E001-D2. Individual block contributions [Owner]
 
 The owner clarified that the goal is to understand how individual layers contribute to distinct abilities across language models. This supersedes the proposed release decision in E001-R0. Keep v001 as a historical, unfrozen draft only. Do not implement or run it. The suffix intervention changes the readout depth and removes multiple blocks together. The primary comparison needs intact downstream processing, multiple tasks, controls for general impairment and replication across families. No pilot data have been observed.
+
+## 2026-12-18 | E001-R1. What block ablation can show [Research]
+
+The [expanded evidence review](../../research/block-ablation/prior-work.md) follows E001-D2 on 6bd947aff59fc0d11c68c2b48f7efe34e7ee8668. Prior studies report differential losses across broad tasks. The narrower candidate contrasts tracing with direct retrieval on matched programs. Selection on one sample and verification on fresh items reduce bias from scanning many blocks. A dependency under ablation is insufficient evidence of a unique mechanism or generality to all LLMs.
+
+Checked seven primary sources and the scope of their interventions. Some authors and checkpoints overlap. No study was reproduced. No frozen design, implementation, paid resource or run was authorized by this review.
