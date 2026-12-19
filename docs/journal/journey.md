@@ -134,3 +134,49 @@ The owner selected hybrid local build and Lambda preflight/sweep, approving free
 ## 2026-12-18 | E001-I001. Stage A return [Research]
 
 [Review I001](../../experiments/E001-gpt-oss-depth/reports/v002/reviews/I001.md) reconciles implementation 992613c and R001 against frozen v002 (1746cfe) and Stage A approval a332297. Prepare and artifact hashes independently verified; 53 tests reported passed, exact suite output requested. 240 unique balanced prompts, zero real forward calls, zero new charges reported. No scientific result yet. Stage A evidence and local copy are preserved. Requested private paid-plan corrections and raw suite record through a-talk. Owner requested quote/availability; paid launch remains pending. No change to frozen spec.
+
+## 2026-12-18 | E001-D5. Verified console choice and bounded paid authorization [Owner]
+
+The owner supplied a console capture showing one A100 SXM4 40 GB, us-east-1, Lambda Stack 24.04, USD 1.99/hour base. Actual tax and NVIDIA driver were not displayed. A separate owner screenshot verified global inbound TCP 22 and ICMP only. Do not alter global firewall rules or expose an evaluation server. The owner confirmed availability of the configured matching private SSH key or SSH agent. Keep credentials, account identifiers, host addresses and fingerprints out of public artifacts. Require trusted host-key verification; any exception requires owner confirmation.
+
+The owner created a dedicated experiment filesystem and explicitly approved attaching it for evidence only, at most 1 GiB added data. Keep checkpoint weights and runtime on the instance's temporary disk. Verify mount identity and capacity before writing. Verify local evidence copy and persistent snapshots; no unrelated filesystem access. Include incremental storage for up to 30 days in the total cap and report usage and retention decision to owner. Owner controls deletion and ongoing retention. Verify actual storage price before launch. If price is unavailable or the cost ceiling cannot be demonstrated, pause before launch.
+
+The owner selected "Approve B and conditional C with these limits (Recommended)" in response to Q7. One instance, 180 billed minutes total including idle/setup/transfer/teardown, USD 10 all-in including tax and up to 30 days of incremental evidence storage. Allocate up to USD 9 for provider instance charges including tax and USD 1 for additional evidence storage. Reduce use or pause if any component would exceed its bound. Base three-hour compute cost USD 5.97. The owner retains console control and termination by deadline. No separate second rental in this approval. A successful preflight must complete within 60 minutes of launch and satisfy all B01–B07 requirements, security, target identity, tokenizer contract, parity, transfer, driver and remaining resources. Conditionally authorize C only when the measured projected end of work including sync is within 150 billed minutes, leaving 30 minutes reserved for teardown, and projected cumulative charges plus storage fit the cap. If any prerequisite fails, preserve evidence and request owner termination promptly. Corrected operator steps, approved deployment commit and verified quote/budget prerequisites are required before launch. The spec at 1746cfe remains frozen without edits. This entry records owner's actual choices and does not authorize a second attempt or new scientific comparison.
+
+## E001-v002-B
+
+2026-12-18 [Owner approval]. B scope is the exact selected instance and preflight only, subject to E001-D5. Limits below are the instance-charge allocation and cumulative remote bytes. Required prior Stage A completion at R001.
+
+```json
+{
+  "approval_id": "E001-v002-B",
+  "stage": "B",
+  "spec_commit": "1746cfe8199a57edd79e291aa3feb5457a9b5760",
+  "spec_sha256": "a91e3d30688d0e622f4a938c187f49e463919d74b4435eed429005722aa7719d",
+  "max_new_charges_usd": 9,
+  "max_elapsed_minutes": 60,
+  "max_download_bytes": 12884901888,
+  "max_disk_bytes": 26843545600,
+  "max_forwards": 200,
+  "approved": true
+}
+```
+
+## E001-v002-C
+
+2026-12-18 [Owner conditional approval]. C may execute the exact frozen discovery/confirmation matrix only after valid B and the measured feasibility, security, evidence and cost criteria of E001-D5. The 180-minute and 5,160-forward limits include B. No additional instance, changed scientific settings or new attempt is authorized.
+
+```json
+{
+  "approval_id": "E001-v002-C",
+  "stage": "C",
+  "spec_commit": "1746cfe8199a57edd79e291aa3feb5457a9b5760",
+  "spec_sha256": "a91e3d30688d0e622f4a938c187f49e463919d74b4435eed429005722aa7719d",
+  "max_new_charges_usd": 9,
+  "max_elapsed_minutes": 180,
+  "max_download_bytes": 12884901888,
+  "max_disk_bytes": 26843545600,
+  "max_forwards": 5160,
+  "approved": true
+}
+```
