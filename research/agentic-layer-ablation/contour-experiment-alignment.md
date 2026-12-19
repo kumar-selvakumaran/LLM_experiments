@@ -1,5 +1,7 @@
 # Contour discovery and model depth | Design alignment candidate 3
 
+**Superseded interaction design, 2026-12-19.** The owner subsequently specified a single submit(code) tool, submission-local aggregate loss and constraint statuses, and used/remaining counters. Agent stops normally or at the shared budget. The full trajectory is retained for analysis, without a designated final submission. See current [E002 v001 draft](../../experiments/E002-contour-depth/v001/spec.md) for the updated contract. This historical candidate records the preceding discussion.
+
 2026-12-19. Candidate for owner alignment, not a frozen experiment or an executor authorization. Proposed experiment ID E002 after owner acceptance. Consolidates the latest decisions in the [research record](2026-12-19.md) and [journey](../../docs/journal/journey.md). All new numerical choices below are proposed defaults unless explicitly identified as owner decisions. Existing E001 v002 remains historical and intact. Candidate 2 records the owner's requested 70–100 points per curve and revises the proposed exclusion radius. Candidate 3 adds the owner's subsequent vocal-reasoning preference while keeping the task and solution methods open.
 
 ## 1. Scientific question and design
