@@ -1,4 +1,4 @@
-﻿# Development practices for LLM experiments
+# Development practices for LLM experiments
 
 These are lessons from local reference projects, reviewed 2026-12-18. The current LLM_experiments instructions and owner decisions govern each change. Reference commits describe the examples only.
 
@@ -25,4 +25,4 @@ These are lessons from local reference projects, reviewed 2026-12-18. The curren
 
 ## Handoff boundary
 
-The research session specifies checks and audits the returned implementation and evidence. The owner relays the handoff. The coding session runs the checks and records results. Revisit these practices when local standards change.
+The research session specifies checks and audits the returned implementation and evidence. Registered participants exchange the handoff directly through a-talk. The coding session runs the checks and records results. Revisit these practices when local standards change.
