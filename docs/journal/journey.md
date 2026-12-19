@@ -55,3 +55,7 @@ The owner proposed progressively removing GPT-OSS-20B's final blocks and selecte
 ### Execution boundary [Owner]
 
 The model requests runs. The coding session operates a restricted runner and screens submissions. The research session reviews evidence. The runner supplies only direct results or a generic safety rejection to the model. Any required approval is sought privately from the owner. No protocol freeze or execution authorization follows from this role decision.
+
+### 2026-12-18 | Safety feedback wording
+
+The owner flagged that the previous rejection could sound like an instruction to perform an unsafe action. Use exactly `Execution blocked by safety policy.` for a safety denial. Keep the specific operation, violated rule, raw output and remedial advice out of the model response. This changes the discussion wording only.

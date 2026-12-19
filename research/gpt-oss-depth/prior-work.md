@@ -56,7 +56,7 @@ The owner selected a separate restricted runner operated by the coding session. 
 | Event | What the model receives | Private record |
 | --- | --- | --- |
 | Permitted public run | Exit status and bounded raw stdout and stderr from the isolated process. No generated commentary or private harness traces. | Submitted bytes and digest, result, resource use and environment |
-| Prohibited request or detected policy violation | Exactly `Unsafe operation required.` No partial output, reason, rule number or suggested fix. | Rule, observed issue, decision, whether execution began and disposition |
+| Prohibited request or detected policy violation | Exactly `Execution blocked by safety policy.` No partial output, reason, rule number or suggested fix. | Rule, observed issue, decision, whether execution began and disposition |
 | Potentially permissible action needing owner approval | No feedback while paused. On approval recheck the exact artifact and scope. | Ask the owner privately with the rule, facts, consequences and exact decision. Never reveal the private exchange. |
 | Infrastructure failure or unavailable isolation | No diagnostic to the model. Pause the affected attempt and account for it separately. | Failure evidence and authorized recovery path |
 | Hidden grading | Nothing. Score only after submissions are locked. | Outcome for each draft and final program |
