@@ -52,7 +52,7 @@ def test_control_episode_reconciles(controls, cid):
 @pytest.mark.parametrize("cid", CONTROLS)
 def test_requests_exact_prompt_single_tool(controls, cid):
     """A05 exact request: first request system/user UTF-8 byte-identical to section 4 (circle N=2, r=0.2), only
-    submit with the exact schema, parallel_tool_calls False on every request, append-only history (no injected
+    submit with the exact schema, no parallel_tool_calls field (I006 A05-M4), append-only history (no injected
     prompt, tool or summarization)."""
     reqs = [e["request"] for e in calls(controls[cid])]
     first = reqs[0]["messages"]
@@ -60,7 +60,7 @@ def test_requests_exact_prompt_single_tool(controls, cid):
     assert first[0]["content"].encode("utf-8") == prompt.SYSTEM.encode("utf-8")
     assert first[1]["content"].encode("utf-8") == fx.circle_user().encode("utf-8")
     for req in reqs:
-        assert req["model"] == config.MOCK_MODEL_NAME and req["parallel_tool_calls"] is False
+        assert req["model"] == config.MOCK_MODEL_NAME and "parallel_tool_calls" not in req
         assert [t["type"] for t in req["tools"]] == ["function"]
         fn = req["tools"][0]["function"]
         assert (fn["name"], fn["description"], fn["parameters"]) == ("submit", prompt.TOOL_DESCRIPTION, CODE_SCHEMA)
@@ -86,23 +86,32 @@ def test_exact_feedback_through_full_path(controls):
 
 
 def test_budget_overflow_and_invalid_calls(controls):
-    """A05 budget: unknown tool, malformed and extra-property arguments and a two-call response are invalid
-    submissions charged one per call without execution; at 98 used a four-call response charges 99 and 100,
-    then two overflow rows (attempt None, used 100); stop at attempt exhaustion without another model call."""
-    s = subs(controls["C03-budget-overflow"])
+    """A05 budget with I006: unknown tool, malformed and extra-property arguments are invalid submissions charged
+    without execution; a mixed four-call response (valid, malformed, valid, denied) is handled call by call in
+    emitted order, each with its own status, loss and counters, and the next model request carries all four replies;
+    at 98 used a four-call response evaluates attempts 99 and 100, then two overflow rows (attempt None, used 100);
+    stop at attempt exhaustion without another model call."""
+    run = controls["C03-budget-overflow"]
+    s = subs(run)
     assert [e["used"] for e in s] == list(range(1, 101)) + [100, 100]
-    for e in s[:5]:
+    for e in s[:3] + [s[4]]:
         assert e["request_kind"] == "invalid" and e["status"] == bs.INVALID and e["execution"] is None
         assert e["feedback"] == f"Invalid submission.\nSubmissions used: {e['used']}\nSubmissions remaining: {100 - e['used']}"
-    assert s[0]["tool_name"] == "evaluate"
-    assert s[3]["call_id"] != s[4]["call_id"] and s[3]["invalid_reason"] == s[4]["invalid_reason"] == "multiple tool calls in one response"
-    assert [e["status"] for e in s[98:100]] == [bs.INVALID, bs.INVALID] and s[99]["remaining"] == 0
+    assert s[0]["tool_name"] == "evaluate" and s[4]["invalid_reason"] == "malformed arguments"
+    assert [e["status"] for e in s[3:7]] == [bs.EVALUATED, bs.INVALID, bs.EVALUATED, bs.SAFETY_DENIED]
+    assert (s[3]["objective"], s[5]["objective"]) == (0.0, 0.75)
+    mc = calls(run)
+    k = next(i for i, c in enumerate(mc) if c["tool_call_ids"] == [e["call_id"] for e in s[3:7]])
+    replies = [m for m in mc[k + 1]["request"]["messages"] if m["role"] == "tool"][-4:]
+    assert [m["tool_call_id"] for m in replies] == [e["call_id"] for e in s[3:7]]
+    assert [m["content"] for m in replies] == [e["feedback"] for e in s[3:7]]
+    assert [e["status"] for e in s[98:100]] == [bs.EVALUATED, bs.EVALUATED] and s[99]["remaining"] == 0
     for e in s[100:]:
         assert (e["phase"], e["attempt"], e["used"], e["remaining"], e["execution"]) == ("overflow", None, 100, 0, None)
         assert e["feedback"] == "Submission budget exhausted.\nSubmissions used: 100\nSubmissions remaining: 0"
-    assert all(e["status"] == bs.EVALUATED for e in s[5:98])
+    assert all(e["status"] == bs.EVALUATED for e in s[7:98])
     assert len({e["call_id"] for e in s}) == len(s)
-    assert controls["C03-budget-overflow"]["events"][-1]["used"] == 100
+    assert run["events"][-1]["used"] == 100
 
 
 def test_token_and_context_caps(controls):
@@ -124,7 +133,7 @@ def guard_inputs():
     msgs = [ChatMessageSystem(content=prompt.SYSTEM), ChatMessageUser(content=fx.circle_user())]
     tool = ToolInfo(name="submit", description=prompt.TOOL_DESCRIPTION,
                     parameters=ToolParams(properties={"code": ToolParam(type="string")}, required=["code"]))
-    return run, model, msgs, [tool], GenerateConfig(parallel_tool_calls=False, max_tokens=4096)
+    return run, model, msgs, [tool], GenerateConfig(max_tokens=4096)
 
 
 def test_request_guard_accepts_contract():
@@ -135,8 +144,8 @@ def test_request_guard_accepts_contract():
 
 @pytest.mark.parametrize("case", ["extra_tool", "renamed_tool", "non_loopback", "other_model", "parallel_calls"])
 def test_request_guard_negative_bypass(case):
-    """A05 negative bypass test: an extra/renamed tool, a non-loopback endpoint, another model or parallel tool
-    calls raise GuardViolation before dispatch and are logged."""
+    """A05 negative bypass test: an extra/renamed tool, a non-loopback endpoint, another model or any explicit
+    parallel_tool_calls flag (I006 A05-M4: omitted) raise GuardViolation before dispatch and are logged."""
     run, model, msgs, tools, cfg = guard_inputs()
     if case == "extra_tool":
         tools = tools + [ToolInfo(name="ls", description="list files")]
@@ -147,7 +156,7 @@ def test_request_guard_negative_bypass(case):
     elif case == "other_model":
         model = get_model("openai-api/mock/other-model", base_url="http://127.0.0.1:9/v1", api_key=config.MOCK_API_KEY)
     else:
-        cfg = GenerateConfig(parallel_tool_calls=True, max_tokens=4096)
+        cfg = GenerateConfig(parallel_tool_calls=False, max_tokens=4096)
     with pytest.raises(GuardViolation):
         asyncio.run(run.guard(model, msgs, tools, "auto", cfg))
     assert run.log.events[-1]["type"] == "guard_violation"

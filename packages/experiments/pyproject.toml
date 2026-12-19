@@ -8,6 +8,7 @@ dependencies = [
     "llmexp-benchmarks",
     "llmexp-harness",
     "pygments==2.21.0",
+    "scipy==1.17.1",
 ]
 
 [build-system]

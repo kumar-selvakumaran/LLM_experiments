@@ -1,616 +1,613 @@
-"use strict";
-(function () {
-  const DATA = JSON.parse(document.getElementById("data").textContent);
-  const NS = "http://www.w3.org/2000/svg";
-  const GHOST_OPACITY = [0.45, 0.30, 0.18];
-  const S = { ep: null, ai: 0, pt: null, view: null, tab: "points", timer: null, range: null,
-    toggles: { segments: true, circles: true, violations: true, witness: false, contour: true }, ghosts: { before: 0, after: 0 } };
-  const $ = {};
+(() => {
+  "use strict";
+  const D = JSON.parse(document.getElementById("data").textContent);
+  const $ = (id) => document.getElementById(id);
+  const RM = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const STEP_S = 1.6, GLIDE = 0.7, PATH_DEPTH = 24, PATH_SHOWN = 6;
+  const ICON = {
+    first: '<circle cx="8" cy="8" r="4.2"/>', better: '<path class="fill" d="M8 3l5 8H3z"/>', worse: '<path class="fill" d="M8 13L3 5h10z"/>',
+    same: '<path d="M3.5 6h9M3.5 10h9"/>', rule: '<path d="M8 2.5l6 10.5H2z"/><path d="M8 6.5v3.2M8 11.4v.4"/>',
+    none: '<path d="M4 4l8 8M12 4l-8 8"/>', end: '<rect class="fill" x="4" y="4" width="8" height="8" rx="1"/>',
+    talk: '<circle class="fill" cx="4" cy="8" r="1.3"/><circle class="fill" cx="8" cy="8" r="1.3"/><circle class="fill" cx="12" cy="8" r="1.3"/>'
+  };
+  const WORD = { first: "First result", better: "Better", worse: "Worse", same: "Same", rule: "Broke a rule", none: "No result", end: "Ended", talk: "Replied" };
+  const S = { ep: null, t: 1, playing: false, speed: 1, active: -2, code: false, layers: { curve: true, paths: true }, ghosts: { before: 3 },
+    view: { cx: 0, cy: 0, z: 1 }, hover: -1, dirty: true, drag: null, last: 0 };
+  let C = {};
 
-  // ---------- small helpers ----------
-  function el(tag, attrs, text) {
-    const e = document.createElement(tag);
-    if (attrs) for (const k in attrs) e.setAttribute(k, attrs[k]);
-    if (text !== undefined && text !== null) e.textContent = String(text);
+  const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+  const ease = (u) => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
+  const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const mix = (a, b, u) => { const x = hex(a), y = hex(b); return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * u)).join(",")})`; };
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const svg = (o) => `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">${ICON[o]}</svg>`;
+
+  function chip(o, word) {
+    const c = el("span", "chip " + o); c.dataset.o = o; c.innerHTML = svg(o); c.append(document.createTextNode(word || WORD[o])); return c;
+  }
+  function readColors() {
+    const cs = getComputedStyle(document.documentElement), g = (n) => cs.getPropertyValue(n).trim();
+    C = { pt: g("--pt"), old: g("--trail-old"), neu: g("--trail-new"), path: g("--path"), curve: g("--curve"), dom: g("--domain"),
+      domFill: g("--domain-fill"), surf: g("--surface"), warn: g("--warn"), crit: g("--crit"), accent: g("--accent-ink"), ink2: g("--ink-2"),
+      ink3: g("--ink-3"), line: g("--line"), line2: g("--line-2"), o: { better: g("--good"), worse: g("--serious"), same: g("--slate"),
+      first: g("--accent"), rule: g("--warn"), none: g("--crit"), end: g("--end"), talk: g("--slate") } };
+    S.dirty = true;
+  }
+
+  // ---------- episode preparation ----------
+  function stepOutcome(s) {
+    if (s.calls.length) return s.calls[s.calls.length - 1].outcome;
+    return s.end ? "end" : "talk";
+  }
+  function action(s) {
+    if (!s.calls.length) return s.end || "Replied without using the tool";
+    if (s.calls.length > 1) return `Made ${s.calls.length} tool calls in one reply`;
+    return s.calls[0].code ? "Submitted code" : "Made a tool call that could not run";
+  }
+  function prep(e) {
+    if (e._p) return e;
+    e.steps.forEach((s) => { s.o = stepOutcome(s); s.best = s.calls.some((c) => c.best); s.newCloud = s.calls.some((c) => c.cloud != null);
+      s.cloud0 = s.newCloud ? Math.min(...s.calls.filter((c) => c.cloud != null).map((c) => c.cloud)) : -1; });
+    e.lossPts = [];
+    e.steps.forEach((s, k) => { const c = [...s.calls].reverse().find((x) => x.loss != null); if (c) e.lossPts.push({ k, loss: c.loss, o: c.outcome }); });
+    let x0 = -1, x1 = 1, y0 = -1, y1 = 1;
+    e.clouds.forEach((c) => c.p.forEach(([x, y]) => { if (Math.abs(x) < 3 && Math.abs(y) < 3) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } }));
+    e.box = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, ext: Math.max(x1 - x0, y1 - y0) * 1.08 };
+    e.gone = e.clouds.map((c, i) => { if (!i) return []; const used = new Set(e.match[i]); return e.clouds[i - 1].p.map((_, j) => j).filter((j) => !used.has(j)); });
+    e._p = true;
     return e;
   }
-  function sv(tag, attrs) {
-    const e = document.createElementNS(NS, tag);
-    if (attrs) for (const k in attrs) e.setAttribute(k, attrs[k]);
-    return e;
+
+  // ---------- geometry ----------
+  const cv = $("cv"), ctx = cv.getContext("2d");
+  let W = 0, H = 0, DPR = 1;
+  function resize() {
+    const r = cv.getBoundingClientRect(); DPR = window.devicePixelRatio || 1; W = r.width; H = r.height;
+    cv.width = Math.max(1, Math.round(W * DPR)); cv.height = Math.max(1, Math.round(H * DPR));
+    if (S.ep) draw(); S.dirty = true; // a resized canvas is blank: repaint in the same task
   }
-  function fmt(v, p) {
-    if (v === null || v === undefined) return "\u2014";
-    if (typeof v !== "number") return String(v);
-    if (v === 0) return "0";
-    const a = Math.abs(v);
-    return a >= 1e-3 && a < 1e6 ? v.toPrecision(p || 8).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "") : v.toExponential((p || 8) - 4);
+  new ResizeObserver(resize).observe(cv);
+  const TOP = 44; let BOTTOM = 14;
+  function scale() { return (Math.min(W - 40, H - TOP - BOTTOM) / S.ep.box.ext) * S.view.z; }
+  function P(x, y, sc) { return [W / 2 + (x - S.view.cx) * sc, TOP + (H - TOP - BOTTOM) / 2 - (y - S.view.cy) * sc]; }
+  function resetView() { S.view = { cx: S.ep.box.cx, cy: S.ep.box.cy, z: 1 }; S.dirty = true; }
+
+  // ---------- time ----------
+  function frameState() {
+    const e = S.ep, k = Math.min(e.steps.length - 1, Math.ceil(S.t - 1e-9) - 1);
+    const B = k >= 0 ? e.steps[k].cloud : -1, A = k >= 1 ? e.steps[k - 1].cloud : -1;
+    if (B < 0 || B === A) return { k, A, B, g: 1, moving: false };
+    const raw = RM ? 1 : clamp((S.t - k) / GLIDE);
+    const s0 = A >= 0 ? A : e.steps[k].cloud0, n = B - s0;
+    if (n <= 0) return { k, A: -1, B, g: ease(raw), moving: true }; // first cloud appears
+    // several clouds in one reply: glide through each in submission order (matching pairs consecutive clouds)
+    const pos = raw * n, seg = Math.min(n - 1, Math.floor(pos));
+    return { k, A: s0 + seg, B: s0 + seg + 1, g: ease(pos - seg), moving: true };
   }
-  function button(label, title, fn, pressed) {
-    const b = el("button", { type: "button", title: title, "aria-label": title }, label);
-    if (pressed !== undefined) b.setAttribute("aria-pressed", String(pressed));
-    b.addEventListener("click", fn);
-    return b;
+  function posAt(fr, j) {
+    const e = S.ep, b = e.clouds[fr.B].p[j];
+    if (!fr.moving || fr.A < 0 || fr.g >= 1) return b; // settled: the submitted coordinates, exactly
+    const m = e.match[fr.B][j];
+    if (m < 0) return b;
+    const a = e.clouds[fr.A].p[m];
+    return [a[0] + (b[0] - a[0]) * fr.g, a[1] + (b[1] - a[1]) * fr.g];
   }
-  function select(id, label, options, onchange) {
-    const s = el("select", { id: id, "aria-label": label });
-    options.forEach((o) => s.append(el("option", { value: String(o[0]) }, o[1])));
-    s.addEventListener("change", onchange);
-    return s;
-  }
-  const att = (k) => S.ep.attempts[k === undefined ? S.ai : k] || null;
-  const finite = (p) => Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) < 1e6 && Math.abs(p[1]) < 1e6;
-  function scrollWithin(box, child) {
-    if (!child) return;
-    const top = child.offsetTop;
-    if (top < box.scrollTop || top + child.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = Math.max(0, top - 24);
+  function chain(fr, j) {
+    const e = S.ep, out = [posAt(fr, j)];
+    let c = fr.B, i = j;
+    for (let d = 0; d < PATH_DEPTH && c > 0; d++) {
+      const m = e.match[c][i];
+      if (m < 0) break;
+      c -= 1; i = m;
+      out.push(e.clouds[c].p[i]);
+    }
+    return out; // newest first
   }
 
-  // ---------- layout ----------
-  function layout() {
-    const header = el("header");
-    header.append(el("span", { class: "ttl" }, DATA.title), el("span", { class: "badge" }, DATA.banner));
-    $.epSel = select("ep", "Episode", DATA.episodes.map((e, i) => [i, e.id + " (" + e.kind + ")"]), () => selectEpisode(+$.epSel.value));
-    $.prev = button("\u25C0", "Previous attempt", () => setAttempt(S.ai - 1));
-    $.next = button("\u25B6", "Next attempt", () => setAttempt(S.ai + 1));
-    $.aSel = select("attempt", "Attempt", [], () => setAttempt(+$.aSel.value));
-    $.slider = el("input", { id: "slider", type: "range", min: "0", max: "0", step: "1", value: "0", "aria-label": "Attempt slider" });
-    $.slider.addEventListener("input", () => setAttempt(+$.slider.value));
-    $.play = button("Play", "Play or pause discrete playback of recorded attempts", togglePlay, false);
-    $.speed = select("speed", "Playback speed", [[1500, "slow"], [800, "normal"], [350, "fast"]], () => { if (S.timer) { togglePlay(); togglePlay(); } });
-    $.speed.value = "800";
-    $.gB = select("ghost-before", "Earlier snapshots shown", [[0, "earlier 0"], [1, "earlier 1"], [2, "earlier 2"], [3, "earlier 3"]], () => { S.ghosts.before = +$.gB.value; drawGeo(); });
-    $.gA = select("ghost-after", "Later snapshots shown", [[0, "later 0"], [1, "later 1"], [2, "later 2"], [3, "later 3"]], () => { S.ghosts.after = +$.gA.value; drawGeo(); });
-    const g1 = el("span", { class: "grp" }), g2 = el("span", { class: "grp" }), g3 = el("span", { class: "grp" });
-    g1.append(el("label", { for: "ep" }, "Episode"), $.epSel);
-    g2.append($.prev, $.aSel, $.next, $.slider, $.play, $.speed);
-    g3.append(el("span", { class: "note" }, "Snapshots"), $.gB, $.gA);
-    header.append(g1, g2, g3);
-
-    $.plot = el("section", { id: "plotpane", "aria-label": "Spatial plot" });
-    $.tools = el("div", { class: "toolbar", role: "toolbar", "aria-label": "Plot controls" });
-    $.zin = button("+", "Zoom in (+)", () => zoomAt(center(), 1 / 1.5));
-    $.zout = button("\u2212", "Zoom out (-)", () => zoomAt(center(), 1.5));
-    $.reset = button("Reset", "Reset view (0)", () => setView(defaultView()));
-    $.fitD = button("Domain", "Fit the square domain (d)", () => setView(fitDomain()));
-    $.fitP = button("Points", "Fit all finite submitted points (f)", () => setView(fitPoints()));
-    $.zsel = button("Point", "Zoom to the selected point, its r-neighbourhood and nearest-curve segment", zoomSelected);
-    $.tSeg = button("Segments", "Toggle nearest-curve segments", () => toggle("segments", $.tSeg), true);
-    $.tCirc = button("r-circles", "Toggle exclusion circles", () => toggle("circles", $.tCirc), true);
-    $.tViol = button("Violations", "Toggle exclusion and domain violation marks", () => toggle("violations", $.tViol), true);
-    $.tWit = button("Witness", "Toggle certified packing witness", () => toggle("witness", $.tWit), false);
-    $.tCont = button("Contour", "Toggle true contour", () => toggle("contour", $.tCont), true);
-    $.tools.append($.zin, $.zout, $.reset, $.fitD, $.fitP, $.zsel, el("span", { class: "sep" }), $.tSeg, $.tCirc, $.tViol, $.tWit, $.tCont);
-    $.geo = sv("svg", { id: "geo", tabindex: "0", role: "img", preserveAspectRatio: "xMidYMid meet",
-      "aria-label": "Submitted points on the private contour, equal x/y scale. Keys: + and - zoom, arrows pan, 0 reset, f fit points, d fit domain" });
-    $.note = el("div", { class: "note", "aria-live": "polite" });
-    $.plot.append($.tools, $.geo, $.note);
-
-    const side = el("section", { id: "side" });
-    $.status = el("div", { id: "status", "aria-live": "polite" });
-    $.loss = sv("svg", { id: "loss", viewBox: "0 0 640 150", role: "img",
-      "aria-label": "Total loss by request, log scale. Filled: feasible. Hollow: infeasible. Cross: no loss. Click to select." });
-    const rc = el("div", { class: "rangectl" });
-    $.rFrom = el("input", { type: "number", min: "1", step: "1", "aria-label": "History from request" });
-    $.rTo = el("input", { type: "number", min: "1", step: "1", "aria-label": "History to request" });
-    const setRange = () => { const a = +$.rFrom.value, b = +$.rTo.value; S.range = a && b && a <= b ? [a, b] : null; drawLoss(); };
-    $.rFrom.addEventListener("change", setRange);
-    $.rTo.addEventListener("change", setRange);
-    $.rReset = button("All", "Show all requests in the history", () => { S.range = null; $.rFrom.value = ""; $.rTo.value = ""; drawLoss(); });
-    rc.append(el("span", null, "History: filled = feasible, hollow = infeasible, \u00D7 = no loss. Requests"), $.rFrom, el("span", null, "to"), $.rTo, $.rReset);
-    $.tabs = el("div", { role: "tablist", "aria-label": "Details" });
-    $.tabBtns = {};
-    for (const [k, label] of [["points", "Points"], ["code", "Code"], ["transcript", "Transcript"], ["curve", "Curve"]]) {
-      const b = el("button", { type: "button", role: "tab", id: "tab-" + k, "aria-controls": "tabpanel", "aria-selected": "false", tabindex: "-1" }, label);
-      b.addEventListener("click", () => setTab(k));
-      b.addEventListener("keydown", (e) => {
-        const keys = Object.keys($.tabBtns), i = keys.indexOf(k);
-        if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); const n = keys[(i + (e.key === "ArrowRight" ? 1 : keys.length - 1)) % keys.length]; setTab(n); $.tabBtns[n].focus(); }
+  // ---------- drawing ----------
+  function dots(list, r, color, alpha) {
+    if (!list.length) return;
+    ctx.globalAlpha = alpha; ctx.fillStyle = color; ctx.beginPath();
+    for (const [X, Y] of list) { ctx.moveTo(X + r, Y); ctx.arc(X, Y, r, 0, 6.2832); }
+    ctx.fill(); ctx.globalAlpha = 1;
+  }
+  const BG = { key: null, c: document.createElement("canvas") };
+  function draw() {
+    const e = S.ep; if (!W || !H) return;
+    const sc = scale();
+    const key = [W, H, DPR, S.view.cx, S.view.cy, S.view.z, BOTTOM, C.curve, C.domFill, S.layers.curve, e.id].join("|");
+    if (BG.key !== key) {
+      BG.key = key; BG.c.width = cv.width; BG.c.height = cv.height;
+      const b = BG.c.getContext("2d"); b.setTransform(DPR, 0, 0, DPR, 0, 0);
+      const [dx0, dy0] = P(-1, 1, sc), [dx1, dy1] = P(1, -1, sc);
+      b.fillStyle = C.domFill; b.fillRect(dx0, dy0, dx1 - dx0, dy1 - dy0);
+      b.strokeStyle = C.dom; b.lineWidth = 1; b.strokeRect(Math.round(dx0) + .5, Math.round(dy0) + .5, Math.round(dx1 - dx0), Math.round(dy1 - dy0));
+      if (S.layers.curve) {
+        b.strokeStyle = C.curve; b.lineWidth = 2; b.lineJoin = "round"; b.globalAlpha = .85;
+        for (const line of e.contour) { b.beginPath(); line.forEach(([x, y], i) => { const [X, Y] = P(x, y, sc); i ? b.lineTo(X, Y) : b.moveTo(X, Y); }); b.stroke(); }
+      }
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); ctx.drawImage(BG.c, 0, 0);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const fr = frameState();
+    if (fr.B < 0) return fr;
+    const step = fr.k >= 0 ? e.steps[fr.k] : null;
+    const dim = step && step.calls.length && !step.newCloud ? 0.35 : 1;
+    // ghosts: earlier submissions as soft dots, fainter the more submissions back (d)
+    const ghostA = (d) => Math.max(.16, .55 * Math.pow(.72, d - 1));
+    const nb = S.ghosts.before < 0 ? fr.B : Math.min(S.ghosts.before, fr.B);
+    for (let d = nb; d >= 1; d--) {
+      const c = fr.B - d; let a = ghostA(d); if (c === fr.A && fr.moving) a *= fr.g;
+      dots(e.clouds[c].p.map(([x, y]) => P(x, y, sc)), 3.4, mix(C.neu, C.old, nb > 1 ? (d - 1) / (nb - 1) : 0), a * dim);
+    }
+    // paths: each point's matched history, brighter toward the present
+    const cur = e.clouds[fr.B];
+    if (S.layers.paths || fr.moving) {
+      const buckets = [];
+      cur.p.forEach((_, j) => {
+        const ch = chain(fr, j).slice(0, S.layers.paths ? PATH_SHOWN + 1 : 2);
+        for (let a = 0; a + 1 < ch.length; a++) (buckets[a] = buckets[a] || []).push(P(...ch[a], sc), P(...ch[a + 1], sc));
       });
-      $.tabBtns[k] = b;
-      $.tabs.append(b);
-    }
-    $.panel = el("div", { id: "tabpanel", role: "tabpanel", tabindex: "0" });
-    side.append($.status, $.loss, rc, $.tabs, $.panel);
-    $.main = el("main");
-    $.main.append($.plot, side);
-    $.selftest = el("pre", { id: "selftest" });
-    document.body.append(header, $.main, $.selftest);
-
-    $.geo.addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(toData(e.clientX, e.clientY), e.deltaY < 0 ? 1 / 1.25 : 1.25); }, { passive: false });
-    let drag = null;
-    $.geo.addEventListener("pointerdown", (e) => { if (e.target.dataset && e.target.dataset.i !== undefined) return; drag = { x: e.clientX, y: e.clientY, v: Object.assign({}, S.view) }; });
-    window.addEventListener("pointermove", (e) => {
-      if (!drag) return;
-      const m = $.geo.getScreenCTM();
-      setView({ x: drag.v.x - (e.clientX - drag.x) / m.a, y: drag.v.y + (e.clientY - drag.y) / m.d, w: drag.v.w, h: drag.v.h });
-    });
-    window.addEventListener("pointerup", () => { drag = null; });
-    $.geo.addEventListener("keydown", (e) => {
-      const v = S.view, s = v.w * 0.1;
-      const acts = { "+": () => zoomAt(center(), 1 / 1.5), "=": () => zoomAt(center(), 1 / 1.5), "-": () => zoomAt(center(), 1.5),
-        "0": () => setView(defaultView()), f: () => setView(fitPoints()), d: () => setView(fitDomain()),
-        ArrowLeft: () => setView({ x: v.x - s, y: v.y, w: v.w, h: v.h }), ArrowRight: () => setView({ x: v.x + s, y: v.y, w: v.w, h: v.h }),
-        ArrowUp: () => setView({ x: v.x, y: v.y + s, w: v.w, h: v.h }), ArrowDown: () => setView({ x: v.x, y: v.y - s, w: v.w, h: v.h }) };
-      if (acts[e.key]) { e.preventDefault(); acts[e.key](); }
-    });
-    window.addEventListener("resize", () => { size(); drawGeo(); drawLoss(); });
-  }
-
-  // Square plot sized to the space left by the header, toolbar and note (no document scrolling on desktop).
-  function size() {
-    let s;
-    if (window.innerWidth < 1000) s = Math.min(window.innerWidth - 20, 640);
-    else {
-      for (let k = 0; k < 2; k++) {
-        const h = $.main.clientHeight - $.tools.offsetHeight - $.note.offsetHeight - 24;
-        s = Math.max(240, Math.floor(Math.min(h, window.innerWidth * 0.56)));
-        $.geo.style.width = s + "px"; $.geo.style.height = s + "px"; $.tools.style.maxWidth = s + "px"; $.note.style.maxWidth = s + "px";
-      }
-    }
-    $.geo.style.width = s + "px"; $.geo.style.height = s + "px";
-    $.tools.style.maxWidth = s + "px"; $.note.style.maxWidth = s + "px";
-  }
-
-  // ---------- geometry view ----------
-  function defaultView() { const m = 2 * S.ep.r; return { x: -1 - m, y: -1 - m, w: 2 + 2 * m, h: 2 + 2 * m }; }
-  function fitDomain() { return defaultView(); }
-  function square(x0, y0, x1, y1, m) {
-    const w = Math.max(x1 - x0, y1 - y0) + 2 * m, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-    return { x: cx - w / 2, y: cy - w / 2, w: w, h: w };
-  }
-  const curPts = () => { const a = att(); return a && a.points ? a.points.filter(finite) : []; };
-  function fitPoints() {
-    const p = curPts();
-    if (!p.length) return fitDomain();
-    const xs = p.map((q) => q[0]), ys = p.map((q) => q[1]);
-    return square(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), 2 * S.ep.r);
-  }
-  function zoomSelected() {
-    const a = att();
-    if (S.pt === null || !a || !a.points) return;
-    const p = a.points[S.pt], o = a.overlay ? a.overlay.points[S.pt] : null;
-    const xs = [p[0] - S.ep.r, p[0] + S.ep.r], ys = [p[1] - S.ep.r, p[1] + S.ep.r];
-    if (o) { xs.push(o.q[0]); ys.push(o.q[1]); }
-    setView(square(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), S.ep.r));
-  }
-  function center() { const v = S.view; return { x: v.x + v.w / 2, y: v.y + v.h / 2 }; }
-  function toData(cx, cy) {
-    const pt = $.geo.createSVGPoint();
-    pt.x = cx; pt.y = cy;
-    const q = pt.matrixTransform($.geo.getScreenCTM().inverse());
-    return { x: q.x, y: -q.y };
-  }
-  function zoomAt(p, f) { const v = S.view; setView({ x: p.x - (p.x - v.x) * f, y: p.y - (p.y - v.y) * f, w: v.w * f, h: v.h * f }); }
-  function setView(v) { S.view = v; drawGeo(); }
-  function toggle(name, btn) { S.toggles[name] = !S.toggles[name]; btn.setAttribute("aria-pressed", String(S.toggles[name])); drawGeo(); }
-  // Text drawn at 11 user units then scaled, so browser minimum font sizes never inflate it.
-  function label(x, y, px, s) {
-    const t = sv("text", { transform: `translate(${x},${y}) scale(${px})`, "font-size": 11, fill: "#57606a", stroke: "none" });
-    t.textContent = s;
-    return t;
-  }
-  function niceStep(w) {
-    const raw = w / 6, p = Math.pow(10, Math.floor(Math.log10(raw)));
-    return [1, 2, 5, 10].map((k) => k * p).find((s) => s >= raw);
-  }
-  const NSS = { "vector-effect": "non-scaling-stroke" };
-  function mark(p, px, shape, attrs) {
-    const r = attrs.r || 4;
-    const m = shape === "square" ? sv("rect", Object.assign({ x: p[0] - r * px, y: -p[1] - r * px, width: 2 * r * px, height: 2 * r * px }, NSS))
-      : shape === "triangle" ? sv("path", Object.assign({ d: `M${p[0]},${-p[1] - 1.2 * r * px}L${p[0] + r * px},${-p[1] + 0.8 * r * px}L${p[0] - r * px},${-p[1] + 0.8 * r * px}Z` }, NSS))
-        : sv("circle", Object.assign({ cx: p[0], cy: -p[1], r: r * px }, NSS));
-    for (const k in attrs) if (k !== "r") m.setAttribute(k, attrs[k]);
-    return m;
-  }
-  // Recorded snapshots at neighbouring request positions; no interpolation and no inferred point identity.
-  function ghostSets() {
-    const out = [];
-    for (const [dir, n, shape, col] of [[-1, S.ghosts.before, "circle", "#4a5d75"], [1, S.ghosts.after, "triangle", "#b35900"]]) {
-      for (let k = 1; k <= Math.min(3, n); k++) {
-        const a = att(S.ai + dir * k);
-        if (!a) continue;
-        out.push({ dir: dir, gap: k, a: a, pts: a.overlay ? a.points.filter(finite) : [], shape: shape, col: col, opacity: GHOST_OPACITY[k - 1] });
-      }
-    }
-    return out;
-  }
-  function drawGeo() {
-    const g = $.geo, v = S.view, ep = S.ep, a = att();
-    g.setAttribute("viewBox", `${v.x} ${-(v.y + v.h)} ${v.w} ${v.h}`);
-    g.replaceChildren();
-    const px = v.w / Math.max(1, g.clientWidth || 600);
-    const step = niceStep(v.w), grid = sv("g", { stroke: "#eef1f4" });
-    for (let x = Math.ceil(v.x / step) * step; x <= v.x + v.w; x += step) {
-      grid.append(sv("line", Object.assign({ x1: x, x2: x, y1: -(v.y + v.h), y2: -v.y }, NSS)), label(x + 2 * px, -v.y - 3 * px, px, +x.toFixed(6)));
-    }
-    for (let y = Math.ceil(v.y / step) * step; y <= v.y + v.h; y += step) {
-      grid.append(sv("line", Object.assign({ y1: -y, y2: -y, x1: v.x, x2: v.x + v.w }, NSS)), label(v.x + 2 * px, -y - 2 * px, px, +y.toFixed(6)));
-    }
-    g.append(grid, sv("rect", Object.assign({ x: -1, y: -1, width: 2, height: 2, fill: "none", stroke: "#57606a", "stroke-width": 1.5 }, NSS)));
-    if (S.toggles.contour) for (const line of ep.geometry.contour) {
-      g.append(sv("path", Object.assign({ d: line.map((p, i) => (i ? "L" : "M") + p[0] + "," + -p[1]).join("") + "Z", fill: "none", stroke: "#2f6fbf", "stroke-width": 1.6 }, NSS)));
-    }
-    if (S.toggles.witness) for (const p of ep.geometry.witness) {
-      g.append(sv("path", Object.assign({ d: `M${p[0] - 3 * px},${-p[1]}h${6 * px}M${p[0]},${-p[1] - 3 * px}v${6 * px}`, stroke: "#8250df" }, NSS)));
-    }
-    const ghosts = ghostSets(), gl = sv("g", { "pointer-events": "none" });
-    for (const s of ghosts) for (const p of s.pts) {
-      gl.append(mark(p, px, s.shape, { r: 3, fill: "none", stroke: s.col, "stroke-width": 1.3, opacity: s.opacity, class: "ghost", "data-dir": String(s.dir), "data-gap": String(s.gap) }));
-    }
-    g.append(gl);
-    const out = [];
-    if (a && a.points) {
-      const ov = a.overlay, sel = S.pt, pts = a.points;
-      if (ov && S.toggles.circles) for (const o of ov.points) {
-        g.append(sv("circle", Object.assign({ class: "rc", cx: o.p[0], cy: -o.p[1], r: ep.r, fill: "none", stroke: o.i === sel ? "#d97706" : "#6e7781",
-          "stroke-width": o.i === sel ? 2 : 1, "stroke-dasharray": "2 3", "pointer-events": "none" }, NSS)));
-      }
-      if (ov && S.toggles.segments) for (const o of ov.points) {
-        g.append(sv("line", Object.assign({ class: "seg", "data-s": String(o.i), x1: o.p[0], y1: -o.p[1], x2: o.q[0], y2: -o.q[1], stroke: o.i === sel ? "#0b5cad" : "#3b4a5a",
-          "stroke-width": o.i === sel ? 2 : 1, "stroke-dasharray": o.i === sel ? "" : "1.5 2", "pointer-events": "none" }, NSS)));
-        g.append(sv("circle", { class: "qend", cx: o.q[0], cy: -o.q[1], r: 1.6 * px, fill: "#0b5cad", "pointer-events": "none" }));
-      }
-      if (ov && S.toggles.violations && sel !== null && ov.points[sel]) for (const j of ov.points[sel].violates_with) {
-        const p = ov.points[sel].p, q = ov.points[j].p;
-        g.append(sv("line", Object.assign({ class: "vconn", x1: p[0], y1: -p[1], x2: q[0], y2: -q[1], stroke: "#d97706", "stroke-width": 2.5, "pointer-events": "none" }, NSS)));
-      }
-      pts.forEach((p, i) => {
-        if (!finite(p)) { out.push(i); return; }
-        if (p[0] < v.x || p[0] > v.x + v.w || p[1] < v.y || p[1] > v.y + v.h) out.push(i);
-        const o = ov ? ov.points[i] : null, inDom = Math.abs(p[0]) <= 1 && Math.abs(p[1]) <= 1;
-        const col = !o ? "#6e7781" : o.accuracy === "within" ? "#1a7f37" : o.accuracy === "not within" ? "#b3261e" : "#9a6700";
-        if (o && S.toggles.violations && o.violates_with.length) {
-          g.append(sv("circle", Object.assign({ class: "vring", cx: p[0], cy: -p[1], r: 7.5 * px, fill: "none", stroke: "#d97706", "stroke-width": 2, "stroke-dasharray": "3 2", "pointer-events": "none" }, NSS)));
-        }
-        const m = mark(p, px, inDom ? "circle" : "square", { class: "pt" + (inDom ? "" : " ood"), "data-i": String(i),
-          fill: o && o.accuracy === "within" ? col : "#fff", stroke: col, "stroke-width": 1.6 });
-        const t = sv("title");
-        t.textContent = o ? `#${i} (${fmt(p[0])}, ${fmt(p[1])}); distance to curve in [${fmt(o.d_lo, 7)}, ${fmt(o.d_hi, 7)}]; |F| ${fmt(o.residual, 6)}; ${o.accuracy} eps`
-          : `#${i} (${fmt(p[0])}, ${fmt(p[1])}); not scored`;
-        m.append(t);
-        m.addEventListener("click", (e) => { e.stopPropagation(); selectPoint(i); });
-        g.append(m);
+      ctx.lineCap = "round"; ctx.strokeStyle = C.path;
+      buckets.forEach((segs, age) => {
+        ctx.globalAlpha = Math.max(.06, .62 * Math.pow(.55, age)) * dim; ctx.lineWidth = age ? 1.3 : 1.8; ctx.beginPath();
+        for (let i = 0; i < segs.length; i += 2) { ctx.moveTo(...segs[i]); ctx.lineTo(...segs[i + 1]); }
+        ctx.stroke();
       });
-      if (sel !== null && pts[sel] && finite(pts[sel])) g.append(sv("circle", Object.assign({ cx: pts[sel][0], cy: -pts[sel][1], r: 10 * px, fill: "none", stroke: "#f2a900", "stroke-width": 3, "pointer-events": "none" }, NSS)));
+      ctx.globalAlpha = 1;
     }
-    const notes = [];
-    if (out.length) notes.push(`${out.length} point(s) outside view: #${out.slice(0, 10).join(", #")}${out.length > 10 ? " \u2026" : ""} (Points fits them)`);
-    if (a && a.points && !a.overlay) notes.push("Coordinates shown privately; no loss, projection or constraint claim for this status.");
-    if (ghosts.length) notes.push(ghosts.map((s) => `${s.dir < 0 ? "\u25CB earlier" : "\u25B3 later"} ${s.gap}: request ${s.a.request_index} (${s.pts.length ? s.pts.length + " pts" : "no evaluable points, " + s.a.status})`).join("; "));
-    if (!notes.length) notes.push("\u25CF within eps \u25CB not within \u25A1 outside domain; dashed ring: another centre within r; dotted circle: radius r; dotted segment: certified near-nearest curve point (approximate endpoint).");
-    $.note.textContent = notes.join(" \u00B7 ");
+    // departing points that have no partner in the new cloud
+    if (fr.moving && fr.A >= 0) dots(e.gone[fr.B].map((j) => P(...e.clouds[fr.A].p[j], sc)), 4, C.pt, (1 - fr.g) * .8);
+    // current cloud
+    const solid = [], fade = [], dom = [], exc = [];
+    cur.p.forEach((_, j) => {
+      const q = P(...posAt(fr, j), sc), born = fr.moving && (fr.A < 0 || e.match[fr.B][j] < 0);
+      (born ? fade : solid).push(q);
+      if (cur.f[j] & 1) dom.push(q);
+      if (cur.f[j] & 2) exc.push(q);
+    });
+    dots(solid, 6, C.surf, dim); dots(solid, 4.4, C.pt, dim);
+    dots(fade, 4.4, C.pt, fr.g * dim);
+    const fa = (fr.moving ? fr.g : 1) * dim;
+    if (exc.length) { ctx.globalAlpha = fa; ctx.strokeStyle = C.warn; ctx.lineWidth = 2; ctx.beginPath(); for (const [X, Y] of exc) { ctx.moveTo(X + 8.5, Y); ctx.arc(X, Y, 8.5, 0, 6.2832); } ctx.stroke(); }
+    if (dom.length) { ctx.globalAlpha = fa; ctx.strokeStyle = C.crit; ctx.fillStyle = C.crit; ctx.lineWidth = 2.2; for (const [X, Y] of dom) { ctx.strokeRect(X - 7, Y - 7, 14, 14); ctx.beginPath(); ctx.arc(X, Y, 4.4, 0, 6.2832); ctx.fill(); } }
+    ctx.globalAlpha = 1;
+    // hovered point: its whole path
+    if (S.hover >= 0 && S.hover < cur.p.length) {
+      const ch = chain(fr, S.hover).map((p) => P(...p, sc));
+      ctx.strokeStyle = C.accent; ctx.lineWidth = 3; ctx.beginPath(); ch.forEach((q, i) => (i ? ctx.lineTo(...q) : ctx.moveTo(...q))); ctx.stroke();
+      dots(ch.slice(1), 3.4, C.accent, 1); dots([ch[0]], 8, C.surf, 1); dots([ch[0]], 6, C.accent, 1);
+    }
+    return fr;
   }
 
-  // ---------- selection ----------
-  function selectEpisode(i) {
-    stopPlay();
-    S.ep = DATA.episodes[i];
-    $.epSel.value = String(i);
-    S.view = defaultView();
-    S.range = null; $.rFrom.value = ""; $.rTo.value = "";
-    $.aSel.replaceChildren();
-    S.ep.attempts.forEach((a, k) => $.aSel.append(el("option", { value: String(k) }, `#${a.request_index} ${a.attempt ? "" : "overflow "}${a.status}`)));
-    $.slider.max = String(Math.max(0, S.ep.attempts.length - 1));
-    buildTranscript();
-    setAttempt(0);
-  }
-  function setAttempt(k) {
-    const n = S.ep.attempts.length;
-    S.ai = n ? Math.max(0, Math.min(n - 1, k)) : 0;
-    S.pt = null;
-    if (n) { $.aSel.value = String(S.ai); $.slider.value = String(S.ai); }
-    renderAttempt();
-  }
-  function selectPoint(i) {
-    S.pt = i;
-    renderStatus();
-    if (S.tab === "points") {
-      for (const r of $.panel.querySelectorAll("tr[data-i]")) r.classList.toggle("sel", +r.dataset.i === i);
-      scrollWithin($.panel, $.panel.querySelector(`tr[data-i="${i}"]`));
-    }
-    drawGeo();
-  }
-  function renderAttempt() {
-    $.prev.disabled = S.ai <= 0;
-    $.next.disabled = S.ai >= S.ep.attempts.length - 1;
-    renderStatus();
-    drawGeo();
-    drawLoss();
-    renderTab();
-  }
-  function renderStatus() {
-    const a = att(), ep = S.ep;
-    $.status.replaceChildren();
-    if (!a) {
-      $.status.append(el("div", { class: "l1" }, `No submissions. Stop: ${ep.stop.reason}.`), el("div", null, ep.id), el("div", { class: "note" }, "\u00A0"));
-      return;
-    }
-    const l1 = el("div", { class: "l1" });
-    l1.append(`Request ${a.request_index} \u00B7 ${a.attempt ? "attempt " + a.attempt : "overflow"} \u00B7 ${a.status} \u00B7 `);
-    l1.append(a.feasible === null ? el("span", null, "\u2014 not evaluated") : el("span", { class: a.feasible ? "ok" : "bad" }, a.feasible ? "\u2713 feasible" : "\u2717 infeasible"));
-    l1.append(` \u00B7 used ${a.used} / remaining ${a.remaining} \u00B7 event ${a.event_id}${S.ai === ep.attempts.length - 1 ? " \u00B7 stop: " + ep.stop.reason : ""}`);
-    const parts = [a.loss === null ? "no loss" : `total loss ${fmt(a.loss)}`];
-    if (a.constraints) {
-      const dom = a.constraints.indexOf("Coordinate domain constraint violated.") >= 0, exc = a.constraints.indexOf("Exclusion neighborhood constraint violated.") >= 0;
-      parts.push(dom ? "\u2717 domain" : "\u2713 domain", exc ? "\u2717 exclusion" : "\u2713 exclusion");
-    }
-    if (a.g !== null) parts.push(`G ${a.g}/${ep.n} and Q ${fmt(a.q, 4)} (private)`);
-    let l3 = "Select a point (click it, or a row in Points) for its details.";
-    if (S.pt !== null && a.points && a.points[S.pt]) {
-      const p = a.points[S.pt], o = a.overlay ? a.overlay.points[S.pt] : null;
-      l3 = o ? `#${S.pt} p=(${fmt(p[0], 7)}, ${fmt(p[1], 7)}) \u2192 q\u2248(${fmt(o.q[0], 7)}, ${fmt(o.q[1], 7)}) \u00B7 distance [${fmt(o.d_lo, 7)}, ${fmt(o.d_hi, 7)}] \u00B7 |F| ${fmt(o.residual, 6)} \u00B7 ${o.accuracy} eps \u00B7 ${o.domain_ok ? "in domain" : "\u2717 outside domain"} \u00B7 ${o.violates_with.length ? "\u2717 within r of #" + o.violates_with.join(", #") : "no centre within r"}`
-        : `#${S.pt} p=(${fmt(p[0], 7)}, ${fmt(p[1], 7)}) \u00B7 not scored (${a.status})`;
-    }
-    const l2 = el("div", null, parts.join(" \u00B7 ")), n3 = el("div", { class: "note" }, l3);
-    for (const e of [l1, l2, n3]) e.title = e.textContent;
-    $.status.append(l1, l2, n3);
-  }
-
-  // ---------- loss history ----------
+  // ---------- loss sparkline, drawn in the timeline above the step bar ----------
+  const lc = $("lc"), lx = lc.getContext("2d"), scrub = $("scrub");
+  let LW = 0, LH = 0, LG = null;
+  function sizeLoss() { const r = lc.getBoundingClientRect(); LW = r.width; LH = r.height;
+    lc.width = Math.max(1, Math.round(LW * DPR)); lc.height = Math.max(1, Math.round(LH * DPR)); }
+  new ResizeObserver(() => { sizeLoss(); if (S.ep) drawLoss(); }).observe(lc);
+  const lossFmt = (v) => (v === 0 ? "0" : Math.abs(v) >= 1e4 || Math.abs(v) < 1e-3 ? v.toExponential(2) : v.toPrecision(3));
   function drawLoss() {
-    const g = $.loss, A = S.ep.attempts;
-    g.replaceChildren();
-    const W = Math.max(320, Math.round(g.clientWidth || 640)), H = 150, L = 46, R = 8, T = 8, B = 30;
-    g.setAttribute("viewBox", `0 0 ${W} ${H}`);
-    const lastReq = A.length ? A[A.length - 1].request_index : 1;
-    const [from, to] = S.range || [1, Math.max(lastReq, 10)];
-    const shown = A.map((a, k) => [a, k]).filter(([a]) => a.request_index >= from && a.request_index <= to);
-    const X = (r) => L + (r - from + 0.5) / (to - from + 1) * (W - L - R);
-    const logs = shown.filter(([a]) => a.loss !== null && a.loss > 0).map(([a]) => Math.log10(a.loss));
-    const lo = logs.length ? Math.floor(Math.min(...logs)) : -1, hi = logs.length ? Math.ceil(Math.max(...logs)) : 1;
-    const yBot = H - B, Y = (lg) => yBot - (lg - lo) / Math.max(1, hi - lo) * (yBot - T), yZero = yBot + 9, yNone = yBot + 19;
-    const lab = (x, y, s, anchor) => { const t = sv("text", { x: x, y: y, "font-size": 10, fill: "#57606a", "text-anchor": anchor || "end" }); t.textContent = s; g.append(t); };
-    g.append(sv("line", { x1: L, x2: W - R, y1: yBot, y2: yBot, stroke: "#8c959f" }), sv("line", { x1: L, x2: L, y1: T, y2: yNone + 4, stroke: "#8c959f" }));
-    const stepE = Math.max(1, Math.ceil((hi - lo) / 4));
-    for (let e = lo; e <= hi; e += stepE) { lab(L - 3, Y(e) + 3, "1e" + e); g.append(sv("line", { x1: L, x2: W - R, y1: Y(e), y2: Y(e), stroke: "#eef1f4" })); }
-    lab(L - 3, yZero + 3, "0"); lab(L - 3, yNone + 3, "none");
-    const span = to - from + 1, stepX = span <= 12 ? 1 : span <= 30 ? 5 : 10;
-    for (let r = Math.max(from, Math.ceil(from / stepX) * stepX); r <= to; r += stepX) lab(X(r), H - 2, String(r), "middle");
-    for (const [a, k] of shown) {
-      const x = X(a.request_index), y = a.loss === null ? yNone : a.loss > 0 ? Y(Math.log10(a.loss)) : yZero;
-      const m = a.loss === null ? sv("path", { d: `M${x - 3.5},${y - 3.5}l7,7m0,-7l-7,7`, stroke: a.phase === "overflow" ? "#8c959f" : "#b3261e", "stroke-width": 1.8 })
-        : sv("circle", { cx: x, cy: y, r: 4, fill: a.feasible ? "#1a7f37" : "#fff", stroke: a.feasible ? "#1a7f37" : "#b3261e", "stroke-width": 1.6 });
-      const t = sv("title"); t.textContent = `request ${a.request_index}: ${a.status}${a.loss === null ? "" : ", loss " + fmt(a.loss)}`; m.append(t);
-      const hit = sv("rect", { x: x - 6, y: y - 6, width: 12, height: 12, fill: "transparent", class: "lm", "data-k": String(k) });
-      hit.addEventListener("click", () => setAttempt(k));
-      g.append(m, hit);
-      if (k === S.ai) g.append(sv("circle", { cx: x, cy: y, r: 8, fill: "none", stroke: "#f2a900", "stroke-width": 2.5, "pointer-events": "none" }));
-    }
-    if (lastReq >= from && lastReq <= to) {
-      const xs = X(lastReq + 0.5);
-      g.append(sv("line", { x1: xs, x2: xs, y1: T, y2: yNone + 4, stroke: "#57606a", "stroke-dasharray": "4 3" }));
-      lab(Math.min(xs + 3, W - R), T + 8, "stop: " + S.ep.stop.reason, xs > W - 170 ? "end" : "start");
-    }
+    const e = S.ep; if (!LW || !LH) return;
+    lx.setTransform(DPR, 0, 0, DPR, 0, 0); lx.clearRect(0, 0, LW, LH);
+    const T = Math.max(1, e.steps.length), X = (tt) => (tt / T) * LW, xh = clamp(X(S.t), 1, LW - 1), pts = e.lossPts;
+    LG = null;
+    if (pts.length) {
+      const ys = pts.map((p) => Math.log10(Math.max(p.loss, 1e-16)));
+      let y0 = Math.min(...ys), y1 = Math.max(...ys); if (y1 - y0 < 1e-9) { y0 -= 1; y1 += 1; }
+      const Y = (v) => 4 + (1 - (v - y0) / (y1 - y0)) * (LH - 8), xy = pts.map((p, i) => [X(p.k + 1), Y(ys[i])]);
+      LG = { xy, pts };
+      const line = (a) => { lx.globalAlpha = a; lx.strokeStyle = C.ink2; lx.lineWidth = 1.5; lx.lineJoin = "round"; lx.beginPath();
+        xy.forEach(([x, y], i) => (i ? lx.lineTo(x, y) : lx.moveTo(x, y))); lx.stroke(); lx.globalAlpha = 1; };
+      line(.22); lx.save(); lx.beginPath(); lx.rect(0, 0, xh, LH); lx.clip(); line(.85); lx.restore();
+      pts.forEach((p, i) => { const [x, y] = xy[i]; lx.globalAlpha = x <= xh + .5 ? 1 : .3; lx.beginPath(); lx.arc(x, y, 2.6, 0, 6.2832);
+        if (p.o === "rule") { lx.fillStyle = C.surf; lx.fill(); lx.strokeStyle = C.o.rule; lx.lineWidth = 1.5; lx.stroke(); }
+        else { lx.fillStyle = C.o[p.o] || C.o.same; lx.fill(); } });
+      lx.globalAlpha = 1;
+      const cur = [...pts.keys()].reverse().find((i) => pts[i].k <= S.active);
+      if (cur != null) { const [x, y] = xy[cur]; lx.strokeStyle = C.accent; lx.lineWidth = 1.5; lx.beginPath(); lx.arc(x, y, 4.6, 0, 6.2832); lx.stroke(); }
+    } else { lx.fillStyle = C.ink3; lx.font = "11px system-ui, 'Segoe UI', sans-serif"; lx.fillText("No scored submissions", 4, LH / 2 + 4); }
+    lx.strokeStyle = C.ink2; lx.globalAlpha = .7; lx.lineWidth = 1; lx.beginPath(); lx.moveTo(xh, 0); lx.lineTo(xh, LH); lx.stroke(); lx.globalAlpha = 1;
   }
+  scrub.addEventListener("pointermove", (ev) => {
+    const e = S.ep, tip = $("ltip"), mx = ev.clientX - lc.getBoundingClientRect().left, T = e.steps.length;
+    const k = clamp(Math.floor((mx / LW) * T), 0, T - 1), s = e.steps[k]; if (!s) { tip.hidden = true; return; }
+    const p = e.lossPts.find((q) => q.k === k);
+    tip.textContent = ""; tip.append(el("b", null, `Step ${k + 1}`), document.createTextNode(` · ${WORD[s.o]}` + (p ? ` · loss ${lossFmt(p.loss)}` : "")));
+    tip.style.left = clamp(mx + 6, 90, scrub.clientWidth - 90) + "px"; tip.hidden = false;
+  });
+  scrub.addEventListener("pointerleave", () => { $("ltip").hidden = true; });
 
-  // ---------- tabs ----------
-  function setTab(k) {
-    S.tab = k;
-    for (const n in $.tabBtns) { $.tabBtns[n].setAttribute("aria-selected", String(n === k)); $.tabBtns[n].tabIndex = n === k ? 0 : -1; }
-    $.panel.setAttribute("aria-labelledby", "tab-" + k);
-    if (S.ep) renderTab();
-  }
-  function renderTab() {
-    const a = att(), k = S.tab;
-    $.panel.replaceChildren();
-    $.panel.scrollTop = 0;
-    if (k === "points") {
-      if (!a || !a.points) { $.panel.append(el("p", { class: "note" }, a ? `No trustworthy coordinates for request ${a.request_index} (${a.status}).` : "No submissions.")); return; }
-      const t = el("table", { "aria-label": "Points of the selected attempt (private diagnostics)" }), head = el("tr");
-      ["#", "x", "y", "qx", "qy", "distance [lo, hi]", "|F(p)|", "eps", "excl.", "domain"].forEach((h) => head.append(el("th", { scope: "col" }, h)));
-      t.append(head);
-      a.points.forEach((p, i) => {
-        const o = a.overlay ? a.overlay.points[i] : null, r = el("tr", { "data-i": String(i), tabindex: "0" });
-        const cells = o ? [i, fmt(p[0], 6), fmt(p[1], 6), fmt(o.q[0], 6), fmt(o.q[1], 6), `[${fmt(o.d_lo, 5)}, ${fmt(o.d_hi, 5)}]${o.projection === "certified" ? "" : " unresolved"}`,
-          fmt(o.residual, 5), o.accuracy === "within" ? "\u2713 yes" : o.accuracy === "not within" ? "\u2717 no" : "? unres.",
-          o.violates_with.length ? "\u2717 #" + o.violates_with.join(",#") : "\u2713", o.domain_ok ? "\u2713 in" : "\u2717 out"]
-          : [i, fmt(p[0], 6), fmt(p[1], 6), "\u2014", "\u2014", "\u2014", "\u2014", "\u2014", "\u2014", Math.abs(p[0]) <= 1 && Math.abs(p[1]) <= 1 ? "in" : "out"];
-        cells.forEach((c) => r.append(el("td", null, c)));
-        if (i === S.pt) r.classList.add("sel");
-        r.addEventListener("click", () => selectPoint(i));
-        r.addEventListener("focus", () => { if (S.pt !== i) selectPoint(i); });
-        r.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectPoint(i); } });
-        t.append(r);
+  // ---------- step list ----------
+  function textBlocks(parent, cls, label, text, k) {
+    if (!text || !text.trim()) return;
+    const box = el("div", cls); box.append(el("span", "lbl", label));
+    const body = el("div");
+    text.split(/(```[\s\S]*?```)/g).forEach((part) => {
+      if (/^```/.test(part)) {
+        const b = el("button", "codechip", "{ } code"); b.title = "Code written in the text: open the code view";
+        b.addEventListener("click", (ev) => { ev.stopPropagation(); go(k); setCode(true); }); body.append(b);
+      } else body.append(document.createTextNode(part));
+    });
+    box.append(body); parent.append(box);
+    if (text.length > 700 || text.split("\n").length > 9) {
+      body.classList.add("clamp");
+      const more = el("button", "more", "Show all"); more.addEventListener("click", (ev) => {
+        ev.stopPropagation(); const on = body.classList.toggle("clamp"); more.textContent = on ? "Show all" : "Show less";
       });
-      $.panel.append(t);
-    } else if (k === "code") {
-      if (!a) return;
-      const box = el("pre", { class: "code" });
-      if (a.code_html !== null) box.innerHTML = a.code_html; // Pygments output: every source character is HTML-escaped
-      else box.textContent = a.raw_args_text || "(no code)";
-      $.panel.append(el("div", { class: "meta" }, `Submitted code, request ${a.request_index}, event ${a.event_id}; private execution status: ${a.execution || "not executed"}`), box,
-        el("div", { class: "meta" }, "Public tool response sent to the model:"), el("pre", { class: "code" }, a.feedback));
-    } else if (k === "transcript") {
-      $.panel.append($.tr);
-      for (const m of $.tr.querySelectorAll(".msg")) m.classList.toggle("selected", !!a && m.dataset.req === String(a.request_index));
-      scrollWithin($.panel, $.tr.querySelector(".msg.selected"));
-    } else {
-      const dl = el("dl");
-      for (const [kk, v] of S.ep.certificate) dl.append(el("dt", null, kk), el("dd", null, v));
-      const om = DATA.overlay_meta;
-      dl.append(el("dt", null, "overlay"), el("dd", null, `derived from saved events; projection tolerance ${om.projection_tol}; code ${om.code_sha}${om.code_dirty ? " (uncommitted changes)" : ""}`));
-      $.panel.append(dl);
+      box.append(more);
     }
   }
-  function buildTranscript() {
-    $.tr = el("div");
-    for (const m of S.ep.transcript) {
-      const box = el("div", { class: "msg " + m.kind });
-      if (m.request_index !== null && m.request_index !== undefined) box.dataset.req = String(m.request_index);
-      box.append(el("div", { class: "meta" }, m.meta));
-      if (m.text !== null && m.text !== undefined) box.append(el("pre", null, m.text));
-      if (m.code_html) { const c = el("pre", { class: "code" }); c.innerHTML = m.code_html; box.append(c); } // Pygments-escaped
-      $.tr.append(box);
-    }
+  function thumb(e, c, o) {
+    const cnv = el("canvas", "thumb"), n = 76, r = window.devicePixelRatio || 1; cnv.width = n * r; cnv.height = n * r;
+    cnv.setAttribute("aria-hidden", "true");
+    const g = cnv.getContext("2d"); g.scale(r, r);
+    const sc = (n - 10) / e.box.ext, Q = (x, y) => [n / 2 + (x - e.box.cx) * sc, n / 2 - (y - e.box.cy) * sc];
+    const [a0, b0] = Q(-1, 1), [a1, b1] = Q(1, -1); g.strokeStyle = C.dom; g.lineWidth = 1; g.strokeRect(a0, b0, a1 - a0, b1 - b0);
+    g.strokeStyle = C.curve; g.globalAlpha = .7; g.lineWidth = 1;
+    for (const line of e.contour) { g.beginPath(); line.forEach(([x, y], i) => { const [X, Y] = Q(x, y); i ? g.lineTo(X, Y) : g.moveTo(X, Y); }); g.stroke(); }
+    g.globalAlpha = 1;
+    const cl = e.clouds[c];
+    cl.p.forEach(([x, y], j) => { const [X, Y] = Q(x, y); g.fillStyle = cl.f[j] & 1 ? C.crit : cl.f[j] & 2 ? C.warn : C.pt; g.beginPath(); g.arc(X, Y, cl.f[j] ? 2.2 : 1.6, 0, 6.2832); g.fill(); });
+    return cnv;
+  }
+  function buildList() {
+    const e = S.ep, ol = $("list"); ol.textContent = "";
+    e.steps.forEach((s, k) => {
+      const li = el("li", "step"); li.dataset.o = s.o; li.dataset.k = k;
+      const rail = el("div", "rail"); rail.append(el("span", "dot")); li.append(rail);
+      const card = el("div", "card"), head = el("div", "card-grid"), main = el("div"), row = el("div", "row");
+      row.append(el("span", "num", `Step ${k + 1}`), chip(s.o));
+      if (s.best) row.append(el("span", "best", "★ Best so far"));
+      main.append(row, el("div", "action", action(s)));
+      if (s.calls.length === 1) main.append(el("div", "why", s.calls[0].why));
+      head.append(main);
+      if (s.newCloud) head.append(thumb(e, s.cloud, s.o));
+      card.append(head);
+      if (s.calls.length > 1) {
+        const ul = el("ul", "calls");
+        s.calls.forEach((c, i) => { const r = el("li"); r.dataset.o = c.outcome; r.append(el("span", "num", `Call ${i + 1}`), chip(c.outcome), document.createTextNode(c.why)); ul.append(r); });
+        card.append(ul);
+      }
+      textBlocks(card, "think", "Thinking", s.reasoning, k);
+      textBlocks(card, "say", "Said", s.text, k);
+      const fb = s.calls.map((c) => c.feedback).filter(Boolean), foot = el("div", "foot");
+      if (fb.length) {
+        const d = el("details", "told"); d.append(el("summary", null, "What the agent was told"), el("pre", null, fb.join("\n\n")));
+        d.addEventListener("click", (ev) => ev.stopPropagation()); foot.append(d);
+      }
+      if (s.calls.some((c) => c.code)) {
+        const b = el("button", "link", "View code");
+        b.addEventListener("click", (ev) => { ev.stopPropagation(); go(k); setCode(true); });
+        foot.append(b);
+      }
+      if (foot.children.length) card.append(foot);
+      li.append(card);
+      li.addEventListener("click", () => go(k));
+      ol.append(li);
+    });
+    const ticks = $("ticks"); ticks.textContent = "";
+    e.steps.forEach((s) => { const i = el("i"); i.dataset.o = s.o; ticks.append(i); });
   }
 
-  // ---------- playback (discrete recorded snapshots, initially paused) ----------
-  function tick() { if (S.ai >= S.ep.attempts.length - 1) { stopPlay(); return; } setAttempt(S.ai + 1); if (S.ai >= S.ep.attempts.length - 1) stopPlay(); }
-  function stopPlay() { if (S.timer) clearInterval(S.timer); S.timer = null; if ($.play) { $.play.textContent = "Play"; $.play.setAttribute("aria-pressed", "false"); } }
-  function togglePlay() {
-    if (S.timer) { stopPlay(); return; }
-    if (S.ai >= S.ep.attempts.length - 1) return;
-    S.timer = setInterval(tick, +$.speed.value);
-    $.play.textContent = "Pause"; $.play.setAttribute("aria-pressed", "true");
+  // ---------- code view ----------
+  function renderCode(k) {
+    const box = $("code"), e = S.ep; box.textContent = "";
+    const s = k >= 0 ? e.steps[k] : null, calls = s ? s.calls.filter((c) => c.code) : [];
+    $("codeTitle").textContent = k >= 0 ? `Code · step ${k + 1}` : "Code";
+    if (!calls.length) { box.append(el("div", "empty", k >= 0 ? "No code was submitted at this step." : "Pick a step to see its code.")); return; }
+    let first = null;
+    calls.forEach((c, ci) => {
+      if (calls.length > 1 || c.diff.first) {
+        const h = el("div", "call", (calls.length > 1 ? `Tool call ${ci + 1}` : "") + (c.diff.first ? (calls.length > 1 ? " · " : "") + "First submission: no earlier code to compare" : ""));
+        box.append(h);
+      }
+      const chg = new Set(c.diff.changed), del = new Set(c.diff.removed_before);
+      c.code.forEach((html, i) => {
+        const ln = el("div", "ln" + (chg.has(i) ? " chg" : "") + (del.has(i) ? " del-above" : ""));
+        ln.append(el("i", null, String(i + 1)));
+        const code = el("code"); code.innerHTML = html || " "; ln.append(code); box.append(ln);
+        if (!first && chg.has(i)) first = ln;
+      });
+    });
+    box.scrollTop = 0;
+    if (first) first.scrollIntoView({ block: "center" });
   }
+  function setCode(on, instant) {
+    S.code = on; const tr = $("track"); tr.classList.toggle("instant", !!instant || RM); tr.classList.toggle("show-code", on);
+    if (instant) requestAnimationFrame(() => tr.classList.remove("instant"));
+    $("toCode").hidden = on;
+    if (on) renderCode(S.active);
+    S.dirty = true;
+  }
+
+  // ---------- sync ----------
+  function sync(fr) {
+    const e = S.ep, k = fr.k;
+    if (document.activeElement !== $("t")) $("t").value = S.t;
+    if (k === S.active) return;
+    const was = S.active; S.active = k;
+    const items = $("list").children, ticks = $("ticks").children;
+    const lo = was < -1 ? 0 : Math.max(0, Math.min(was, k)), hi = was < -1 ? items.length - 1 : Math.min(items.length - 1, Math.max(was, k));
+    for (let i = lo; i <= hi; i++) {
+      items[i].className = "step " + (i < k ? "past" : i === k ? "active" : "future");
+      ticks[i].classList.toggle("on", i <= k);
+    }
+    const now = $("nowChip"); now.textContent = "";
+    if (k >= 0) {
+      const s = e.steps[k];
+      $("nowStep").textContent = `Step ${k + 1} of ${e.steps.length}`;
+      now.append(chip(s.o));
+      $("nowWhy").textContent = action(s) + (s.calls.length === 1 ? " · " + s.calls[0].why : "");
+      items[k].scrollIntoView({ block: "nearest", behavior: RM || !S.playing ? "auto" : "smooth" });
+      const n = $("notice");
+      n.hidden = !(s.calls.length && !s.newCloud);
+      if (!n.hidden) n.textContent = s.cloud >= 0 ? "No new points at this step. Showing the last points, faded." : "No points yet.";
+    } else {
+      $("nowStep").textContent = "Start"; $("nowWhy").textContent = "Press Play to watch the run";
+      $("notice").hidden = true;
+    }
+    if (!e.clouds.length) { $("notice").hidden = false; $("notice").textContent = "No points were submitted in this run."; }
+    $("stepCount").textContent = k >= 0 ? `${k + 1} / ${e.steps.length}` : `0 / ${e.steps.length}`;
+    if (S.code) renderCode(k);
+    if (!S.playing) writeHash();
+  }
+
+  // ---------- control ----------
+  function go(k) { S.playing = false; playIcon(); S.t = clamp(k + 1, 0, S.ep.steps.length); S.dirty = true; }
+  function settled() { return Math.abs(S.t - Math.round(S.t)) < 1e-6; }
+  function step(d) {
+    const T = S.ep.steps.length, i = settled() ? Math.round(S.t) + d : d > 0 ? Math.ceil(S.t) : Math.floor(S.t);
+    S.playing = false; playIcon(); S.t = clamp(i, 0, T); S.dirty = true;
+  }
+  function playIcon() {
+    $("playIcon").setAttribute("d", S.playing ? "M5 3.5h3.6v13H5zM11.4 3.5H15v13h-3.6z" : "M6 3.5v13l11-6.5z");
+    $("play").setAttribute("aria-label", S.playing ? "Pause" : "Play");
+  }
+  function togglePlay() {
+    if (!S.playing && S.t >= S.ep.steps.length - 1e-6) S.t = 0;
+    S.playing = !S.playing; playIcon(); S.last = performance.now();
+  }
+  function load(i, keepT) {
+    S.ep = prep(D.episodes[i]); $("ep").value = String(i);
+    S.active = -2; S.hover = -1; S.playing = false; playIcon();
+    $("t").max = S.ep.steps.length; if (!keepT) S.t = Math.min(1, S.ep.steps.length);
+    $("scripted").hidden = !D.scripted;
+    buildList(); resetView(); S.dirty = true;
+  }
+  function writeHash() {
+    const p = new URLSearchParams({ ep: S.ep.id, t: (+S.t.toFixed(3)).toString() });
+    if (S.code) p.set("code", "1");
+    if (document.documentElement.dataset.theme === "dark") p.set("theme", "dark");
+    if (S.ghosts.before !== 3) p.set("before", S.ghosts.before);
+    history.replaceState(null, "", "#" + p.toString());
+  }
+
+  function advance(dt) {
+    S.t = Math.min(S.ep.steps.length, S.t + (dt * S.speed) / STEP_S);
+    if (S.t >= S.ep.steps.length) { S.playing = false; playIcon(); }
+    S.dirty = true;
+  }
+  function render() { S.dirty = false; const fr = draw() || frameState(); sync(fr); drawLoss(); return fr; }
+  function frame(ts) {
+    if (S.playing) advance(Math.min(.1, (ts - S.last) / 1000));
+    S.last = ts;
+    if (S.dirty) render();
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- events ----------
+  const sel = $("ep");
+  const groups = { demo: el("optgroup"), control: el("optgroup") };
+  groups.demo.label = "Demos"; groups.control.label = "Controls";
+  D.episodes.forEach((e, i) => { const o = el("option", null, e.label); o.value = String(i); (groups[e.kind] || groups.demo).append(o); });
+  sel.append(groups.demo, groups.control);
+  sel.addEventListener("change", () => load(+sel.value));
+  $("play").addEventListener("click", togglePlay);
+  $("prev").addEventListener("click", () => step(-1));
+  $("next").addEventListener("click", () => step(1));
+  $("speed").addEventListener("change", (ev) => { S.speed = +ev.target.value; });
+  $("t").addEventListener("input", (ev) => { S.playing = false; playIcon(); S.t = +ev.target.value; S.dirty = true; });
+  $("t").addEventListener("keydown", (ev) => { if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") { ev.preventDefault(); step(ev.key === "ArrowLeft" ? -1 : 1); } });
+  $("toCode").addEventListener("click", () => setCode(true));
+  $("toPlot").addEventListener("click", () => setCode(false));
+  $("reset").addEventListener("click", resetView);
+  $("gBefore").addEventListener("change", () => { S.ghosts = { before: +$("gBefore").value }; legend(); S.dirty = true; if (!S.playing) writeHash(); });
+  document.querySelectorAll(".tog[data-layer]").forEach((b) => b.addEventListener("click", () => {
+    const k = b.dataset.layer; S.layers[k] = !S.layers[k]; b.setAttribute("aria-pressed", String(S.layers[k])); S.dirty = true;
+  }));
+  $("theme").addEventListener("click", () => {
+    const r = document.documentElement; r.dataset.theme = r.dataset.theme === "dark" ? "light" : "dark"; readColors();
+    buildList(); S.active = -2; writeHash();
+  });
+  document.addEventListener("keydown", (ev) => {
+    const t = ev.target, typing = t instanceof HTMLSelectElement || (t instanceof HTMLInputElement && t.id !== "t");
+    if (typing) return;
+    if (ev.key === " " && !(t instanceof HTMLButtonElement)) { ev.preventDefault(); togglePlay(); }
+    else if (ev.key === "ArrowLeft" && t.id !== "t") { ev.preventDefault(); step(-1); }
+    else if (ev.key === "ArrowRight" && t.id !== "t") { ev.preventDefault(); step(1); }
+    else if (ev.key === "Home") { go(-1); S.t = 0; } else if (ev.key === "End") go(S.ep.steps.length - 1);
+    else if (ev.key === "c" || ev.key === "C") setCode(!S.code);
+    else if (ev.key === "Escape" && S.code) setCode(false);
+  });
+  cv.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    const r = cv.getBoundingClientRect(), sc = scale(), mx = ev.clientX - r.left, my = ev.clientY - r.top;
+    const wx = S.view.cx + (mx - W / 2) / sc, wy = S.view.cy - (my - TOP - (H - TOP - BOTTOM) / 2) / sc;
+    S.view.z = clamp(S.view.z * Math.exp(-ev.deltaY * .0015), .4, 400);
+    const s2 = scale(); S.view.cx = wx - (mx - W / 2) / s2; S.view.cy = wy + (my - TOP - (H - TOP - BOTTOM) / 2) / s2; S.dirty = true;
+  }, { passive: false });
+  cv.addEventListener("pointerdown", (ev) => { S.drag = { x: ev.clientX, y: ev.clientY }; try { cv.setPointerCapture(ev.pointerId); } catch (_) { /* synthetic pointer */ } cv.classList.add("dragging"); });
+  cv.addEventListener("pointerup", () => { S.drag = null; cv.classList.remove("dragging"); });
+  cv.addEventListener("pointermove", (ev) => {
+    const sc = scale();
+    if (S.drag) { S.view.cx -= (ev.clientX - S.drag.x) / sc; S.view.cy += (ev.clientY - S.drag.y) / sc; S.drag = { x: ev.clientX, y: ev.clientY }; S.dirty = true; return; }
+    const fr = frameState(); if (fr.B < 0) return;
+    const r = cv.getBoundingClientRect(), mx = ev.clientX - r.left, my = ev.clientY - r.top;
+    let best = -1, bd = 16 * 16;
+    S.ep.clouds[fr.B].p.forEach((_, j) => { const [X, Y] = P(...posAt(fr, j), sc), d = (X - mx) ** 2 + (Y - my) ** 2; if (d < bd) { bd = d; best = j; } });
+    if (best !== S.hover) { S.hover = best; S.dirty = true; }
+  });
+  cv.addEventListener("pointerleave", () => { if (S.hover >= 0) { S.hover = -1; S.dirty = true; } });
+  cv.addEventListener("dblclick", resetView);
+
+  // legend (shapes + words; colour never alone)
+  const L = [
+    ['<circle cx="11" cy="7" r="4.4" fill="var(--pt)"/>', "This step", "Points submitted at the current step"],
+    ['<circle cx="5" cy="7" r="2.6" fill="var(--trail-old)" opacity=".6"/><circle cx="11" cy="7" r="2.6" fill="var(--trail-new)" opacity=".8"/><circle cx="17" cy="7" r="2.6" fill="var(--pt)"/>', "Earlier steps", "Ghosts of earlier submissions, fainter the further back", "before"],
+    ['<path d="M2 11 L9 5 L20 7" stroke="var(--path)" stroke-width="1.8" fill="none"/>', "Paths", "Where each point moved from. Hover a point to follow it."],
+    ['<path d="M2 9 C7 2, 14 12, 20 5" stroke="var(--curve)" stroke-width="2" fill="none"/>', "Hidden true curve", "The target curve. The agent never sees it."],
+    ['<circle cx="11" cy="7" r="5.6" stroke="var(--warn)" stroke-width="2" fill="none"/><circle cx="11" cy="7" r="2.6" fill="var(--pt)"/>', "Too close", "Point too close to another point"],
+    ['<rect x="5.5" y="1.5" width="11" height="11" stroke="var(--crit)" stroke-width="2" fill="none"/><circle cx="11" cy="7" r="2.6" fill="var(--crit)"/>', "Outside square", "Point outside the allowed square"],
+    ['<path d="M2 3 L8 9 L13 6 L20 11" stroke="var(--ink-2)" stroke-width="1.6" fill="none"/>', "Loss, lower is better", "Loss of each scored submission, drawn in the timeline below. Hover the timeline for values."]
+  ];
+  function legend() {
+    $("legend").textContent = "";
+    L.forEach(([g, w, tip, need]) => {
+      if (need && !S.ghosts[need]) return;
+      const s = el("span"); s.title = tip; s.innerHTML = `<svg viewBox="0 0 22 14" aria-hidden="true">${g}</svg>`; s.append(document.createTextNode(w)); $("legend").append(s);
+    });
+  }
+  new ResizeObserver(() => { BOTTOM = $("legend").offsetHeight + 16; S.dirty = true; }).observe($("legend"));
+
 
   // ---------- self-test: drives the real controls; read by headless Edge (--dump-dom) ----------
   function selftest() {
-    const R = [], chk = (name, ok, detail) => R.push({ name: name, ok: !!ok, detail: detail === undefined ? null : detail });
+    const R = [], chk = (name, ok, detail) => R.push({ name, ok: !!ok, detail: detail === undefined ? null : detail });
     const de = document.documentElement;
     const noScroll = () => de.scrollHeight <= de.clientHeight + 1 && de.scrollWidth <= de.clientWidth + 1;
-    const ratio = () => { const m = $.geo.getScreenCTM(); return Math.abs(m.a / m.d); };
-    const same = (u, w) => ["x", "y", "w", "h"].every((k) => Math.abs(u[k] - w[k]) < 1e-12);
-    const inside = (p, v) => p[0] >= v.x && p[0] <= v.x + v.w && p[1] >= v.y && p[1] <= v.y + v.h;
-    const count = (sel) => $.geo.querySelectorAll(sel).length;
-    const demos = DATA.episodes.map((e, i) => [e, i]).filter((x) => x[0].kind === "demo");
-    const pick = demos.reduce((b, x) => Math.abs(x[0].n - 85) < Math.abs(b[0].n - 85) ? x : b);
-    selectEpisode(pick[1]);
-    const N = S.ep.n, A = S.ep.attempts, role = (r) => A.findIndex((a) => a.request_index === r);
-    chk("no_document_scroll_default", noScroll(), [de.scrollWidth, de.scrollHeight, de.clientWidth, de.clientHeight]);
-    chk("essential_controls_visible", [$.geo, $.status, $.aSel, $.slider, $.loss, $.tabs].every((e) => {
-      const b = e.getBoundingClientRect(); return b.bottom <= window.innerHeight + 1 && b.right <= window.innerWidth + 1 && b.height > 0; }));
-    chk("equal_scale_default", Math.abs(ratio() - 1) < 0.01, ratio());
-    setAttempt(role(2));
-    const ov = att().overlay;
-    chk("witness_overlay_counts", count("line.seg") === N && count("circle.rc") === N && count("circle.qend") === N && ov.points.length === N, [count("line.seg"), count("circle.rc"), N]);
-    chk("segment_endpoints_match_sidecar", ov.points.every((o) => { const l = $.geo.querySelector(`line.seg[data-s="${o.i}"]`);
-      return l && +l.getAttribute("x2") === o.q[0] && +l.getAttribute("y2") === -o.q[1] && +l.getAttribute("x1") === o.p[0]; }));
-    chk("projections_certified", A.every((a) => !a.overlay || a.overlay.points.every((o) => o.projection === "certified" && o.d_hi - o.d_lo <= 1e-5)));
-    setAttempt(role(1));
-    chk("high_loss_overlay_counts", count("line.seg") === N && count("circle.rc") === N);
-    setAttempt(role(3));
-    chk("duplicate_both_flagged", count("circle.vring") === 2 && att().overlay.pairs.length === 1, att().overlay.pairs);
-    const dupI = att().overlay.pairs[0][0];
-    $.geo.querySelector(`.pt[data-i="${dupI}"]`).dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    chk("selected_violation_connector", S.pt === dupI && count("line.vconn") === 1);
-    setAttempt(role(4));
-    chk("domain_violation_marks", count(".pt.ood") === 2 && count("circle.vring") === 2);
-    $.fitP.click();
-    chk("fit_points_includes_out_of_domain", curPts().every((p) => inside(p, S.view)) && Math.abs(ratio() - 1) < 0.01);
-    setAttempt(role(5));
-    chk("wrong_count_points_without_claims", count(".pt") === N - 1 && count("line.seg") === 0 && count("circle.vring") === 0 && $.status.textContent.indexOf("no loss") >= 0);
-    setAttempt(role(6));
-    chk("unevaluable_attempt_no_invented_values", count(".pt") === 0 && count("line.seg") === 0 && $.status.textContent.indexOf("no loss") >= 0);
-    const syncOk = [0, role(4), A.length - 1, role(6)].map((k) => {
-      setAttempt(k); const a = att(); setTab("code");
-      const code = $.panel.textContent.indexOf(a.feedback) >= 0; setTab("transcript");
-      const m = $.panel.querySelector(".msg.selected"); setTab("points");
-      return $.aSel.value === String(k) && $.slider.value === String(k) && $.status.textContent.indexOf(a.event_id) >= 0 && code
-        && !!m && m.dataset.req === String(a.request_index) && count(".pt") === (a.points ? a.points.filter(finite).length : 0);
-    });
-    chk("first_middle_final_unevaluable_synchronised", syncOk.every(Boolean), syncOk);
-    $.reset.click();
-    const v0 = Object.assign({}, S.view);
-    $.zin.click(); chk("zoom_in", S.view.w < v0.w); chk("equal_scale_zoomed", Math.abs(ratio() - 1) < 0.01, ratio());
-    $.zout.click(); chk("zoom_out", Math.abs(S.view.w - v0.w) < 1e-9);
-    const r = $.geo.getBoundingClientRect();
-    $.geo.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, clientX: r.left + r.width * 0.3, clientY: r.top + r.height * 0.3, bubbles: true, cancelable: true }));
-    chk("wheel_zoom_pointer_centred", S.view.w < v0.w && Math.abs(S.view.x - v0.x) > 1e-9);
-    const vb = Object.assign({}, S.view);
-    $.geo.dispatchEvent(new PointerEvent("pointerdown", { clientX: r.left + 100, clientY: r.top + 100, bubbles: true }));
-    window.dispatchEvent(new PointerEvent("pointermove", { clientX: r.left + 160, clientY: r.top + 130, bubbles: true }));
-    window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
-    chk("drag_pan", S.view.x < vb.x && S.view.y > vb.y);
-    const vk = Object.assign({}, S.view);
-    $.geo.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-    $.geo.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true }));
-    chk("keyboard_pan_zoom", S.view.x > vk.x && S.view.w < vk.w);
-    $.reset.click(); chk("reset", same(S.view, defaultView()));
-    $.fitD.click(); chk("fit_domain", inside([-1, -1], S.view) && inside([1, 1], S.view));
-    setAttempt(role(2));
-    $.zin.click();
-    const vz = Object.assign({}, S.view);
-    S.pt = 2;
-    $.next.click();
-    chk("viewport_persists_and_point_cleared", same(S.view, vz) && S.pt === null && S.ai === role(3));
-    $.prev.click(); chk("prev_button", S.ai === role(2));
-    $.geo.querySelector('.pt[data-i="3"]').dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    chk("point_click_selects_row", S.pt === 3 && $.panel.querySelector('tr[data-i="3"]').classList.contains("sel"));
-    const row = $.panel.querySelector('tr[data-i="5"]');
-    row.focus(); row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    chk("row_keyboard_selects", S.pt === 5 && row.classList.contains("sel"));
-    $.zsel.click();
-    chk("zoom_to_selected", inside(att().points[5], S.view) && S.view.w <= 6 * S.ep.r + 1e-9);
-    for (const [btn, sel] of [[$.tSeg, "line.seg"], [$.tCirc, "circle.rc"]]) {
-      const before = count(sel); btn.click(); const off = count(sel); btn.click();
-      chk("toggle_" + sel, before === N && off === 0 && count(sel) === N && btn.getAttribute("aria-pressed") === "true");
+    const vis = (n) => { const b = n.getBoundingClientRect(); return b.width > 0 && b.height > 0 && b.top >= -1 && b.left >= -1 && b.bottom <= innerHeight + 1 && b.right <= innerWidth + 1; };
+    const click = (n) => n.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+    const change = (n, v) => { n.value = v; n.dispatchEvent(new Event("change")); };
+    const items = () => $("list").children;
+    try {
+      const d4 = Math.max(0, D.episodes.findIndex((e) => e.id === "demo-d4-o1"));
+      load(d4); render();
+      chk("no_document_scroll_default", noScroll(), [de.scrollWidth, de.scrollHeight, de.clientWidth, de.clientHeight]);
+      chk("essential_controls_visible", ["cv", "play", "scrub", "list", "toCode", "ep", "legend", "gBefore"].every((id) => vis($(id))));
+      chk("episode_selector_lists_all", $("ep").querySelectorAll("option").length === D.episodes.length);
+      chk("starts_paused_at_first_step", !S.playing && S.t === 1 && S.active === 0 && items()[0].classList.contains("active"));
+      chk("scripted_label_shown", !D.scripted || vis($("scripted")));
+      const cards = D.episodes.map((e, i) => { load(i); render(); return items().length === e.steps.length && $("ticks").children.length === e.steps.length; });
+      chk("one_card_per_agent_step", cards.every(Boolean), cards);
+      load(d4); render();
+      const chips = [...$("list").querySelectorAll(".chip")], words = Object.values(WORD);
+      chk("outcome_chips_symbol_and_word", chips.length >= S.ep.steps.length && chips.every((c) => c.querySelector("svg") && words.includes(c.textContent.trim())));
+      chk("no_experiment_details_in_cards", !/seed|digest|sha256|certificate/i.test($("list").textContent));
+      chk("all_reasoning_and_text_shown", S.ep.steps.every((s, k) => (!s.text.trim() || !!items()[k].querySelector(".say")) && (!s.reasoning.trim() || !!items()[k].querySelector(".think"))));
+      chk("feedback_one_click_away", S.ep.steps.every((s, k) => { const fb = s.calls.map((c) => c.feedback).filter(Boolean), p = items()[k].querySelector("details.told pre");
+        return fb.length ? !!p && p.textContent === fb.join("\n\n") && !p.closest("details").open : !p; }));
+      click($("next")); render(); chk("next_button", S.t === 2 && S.active === 1);
+      click($("prev")); render(); chk("prev_button", S.t === 1 && S.active === 0);
+      $("t").value = "3"; $("t").dispatchEvent(new Event("input")); render();
+      chk("scrub_selects_step", S.active === 2 && $("stepCount").textContent === `3 / ${S.ep.steps.length}`);
+      click(items()[1]); render(); chk("card_click_selects_step", S.active === 1 && items()[1].classList.contains("active"));
+      const e = S.ep, T = e.steps.length;
+      const kg = e.steps.findIndex((s, k) => k > 0 && s.cloud >= 0 && e.steps[k - 1].cloud >= 0 && s.cloud !== e.steps[k - 1].cloud);
+      S.t = kg + 0.35; const fm = frameState();
+      chk("glide_between_submissions", kg > 0 && fm.moving && (RM ? fm.g === 1 : fm.g > 0 && fm.g < 1), [kg, fm.g]);
+      S.t = kg + 1; const fs = frameState();
+      chk("settled_points_exact", e.clouds[fs.B].p.every((p, j) => { const q = posAt(fs, j); return q[0] === p[0] && q[1] === p[1]; }));
+      const mi = D.episodes.findIndex((ep) => ep.steps.some((s) => s.cloud0 >= 0 && s.cloud > s.cloud0));
+      if (mi >= 0) {
+        load(mi); const em = S.ep, km = em.steps.findIndex((s) => s.cloud0 >= 0 && s.cloud > s.cloud0), sm = em.steps[km];
+        const first = km > 0 && em.steps[km - 1].cloud >= 0 ? em.steps[km - 1].cloud : sm.cloud0;
+        S.t = km + 0.02; const f0 = frameState(); S.t = km + 1; const f1 = frameState();
+        chk("multi_cloud_step_glides_in_order", f0.A === first && f0.B === first + 1 && f1.B === sm.cloud && f1.A === sm.cloud - 1
+          && em.clouds[f1.B].p.every((p, j) => { const q = posAt(f1, j); return q[0] === p[0] && q[1] === p[1]; }), [em.id, km, f0.A, f0.B, f1.A, f1.B]);
+        load(d4); S.t = kg + 1; render();
+      } else chk("multi_cloud_step_glides_in_order", false, "no episode with several clouds in one step");
+      chk("nearest_match_one_to_one", D.episodes.every((ep) => ep.match.every((m, c) => { const got = m.filter((x) => x >= 0);
+        return m.length === ep.clouds[c].p.length && new Set(got).size === got.length && got.length === (c ? Math.min(m.length, ep.clouds[c - 1].p.length) : 0); })));
+      for (const b of document.querySelectorAll(".tog[data-layer]")) {
+        const k = b.dataset.layer; click(b); const off = !S.layers[k] && b.getAttribute("aria-pressed") === "false"; click(b);
+        chk("toggle_" + k, off && S.layers[k] && b.getAttribute("aria-pressed") === "true");
+      }
+      const legendHas = (w) => [...$("legend").children].some((x) => x.textContent === w), gb = $("gBefore");
+      chk("ghosts_default_three_earlier_only", gb.value === "3" && S.ghosts.before === 3 && !$("gAfter") && legendHas("Earlier steps"));
+      change(gb, "0"); chk("ghosts_off", S.ghosts.before === 0 && !legendHas("Earlier steps"));
+      change(gb, "-1"); chk("ghosts_all", S.ghosts.before === -1 && legendHas("Earlier steps"));
+      change(gb, "3");
+      const kc = e.steps.findIndex((s, k) => k > 0 && s.calls.some((c) => c.code && !c.diff.first)), cc = e.steps[kc].calls.filter((c) => c.code);
+      go(kc); render(); click($("toCode"));
+      chk("code_panel_opens", S.code && $("track").classList.contains("show-code") && $("code").querySelectorAll(".ln").length === cc.reduce((n, c) => n + c.code.length, 0));
+      chk("code_diff_marks", $("code").querySelectorAll(".ln.chg").length === cc.reduce((n, c) => n + c.diff.changed.length, 0));
+      chk("code_highlighted", $("code").querySelectorAll("code span[class^='t']").length > 0);
+      click($("toPlot")); chk("code_panel_closes", !S.code && !$("track").classList.contains("show-code"));
+      key("c"); chk("key_c_opens_code", S.code); key("Escape"); chk("key_escape_closes_code", !S.code);
+      click(items()[kc].querySelector(".link")); render(); chk("card_view_code_button", S.code && S.active === kc); setCode(false, true);
+      go(T - 2); render(); click($("play"));
+      chk("play_starts", S.playing && $("play").getAttribute("aria-label") === "Pause");
+      for (let i = 0; i < 100 && S.playing; i++) advance(0.1);
+      render();
+      chk("playback_stops_at_end", !S.playing && S.t === T && S.active === T - 1 && $("play").getAttribute("aria-label") === "Play");
+      click($("play")); chk("play_at_end_restarts", S.playing && S.t === 0); click($("play")); chk("pause", !S.playing);
+      change($("speed"), "2"); go(0); advance(STEP_S / 2); chk("speed_select", S.speed === 2 && S.t === 2, S.t); change($("speed"), "1");
+      go(0); render(); key(" "); chk("key_space_plays", S.playing); key(" "); chk("key_space_pauses", !S.playing);
+      key("ArrowRight"); render(); chk("key_arrow_right", S.active === 1); key("ArrowLeft"); render(); chk("key_arrow_left", S.active === 0);
+      key("End"); render(); chk("key_end", S.active === T - 1); key("Home"); render(); chk("key_home", S.t === 0 && S.active === -1);
+      go(1); render(); resetView();
+      const r = cv.getBoundingClientRect();
+      cv.dispatchEvent(new WheelEvent("wheel", { deltaY: -240, clientX: r.left + r.width * .3, clientY: r.top + r.height * .4, bubbles: true, cancelable: true }));
+      chk("wheel_zoom_at_pointer", S.view.z > 1 && Math.abs(S.view.cx - e.box.cx) > 1e-9);
+      const v0 = { ...S.view };
+      cv.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, clientX: r.left + 100, clientY: r.top + 100, bubbles: true }));
+      cv.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: r.left + 160, clientY: r.top + 130, bubbles: true }));
+      cv.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, bubbles: true }));
+      chk("drag_pan", S.view.cx < v0.cx && S.view.cy > v0.cy && !S.drag);
+      click($("reset")); chk("reset_view", S.view.z === 1 && S.view.cx === e.box.cx && S.view.cy === e.box.cy);
+      S.view.z = 3; cv.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); chk("double_click_resets", S.view.z === 1);
+      render(); const fh = frameState(), p0 = posAt(fh, 0), [X, Y] = P(...p0, scale());
+      cv.dispatchEvent(new PointerEvent("pointermove", { clientX: r.left + X, clientY: r.top + Y, bubbles: true }));
+      const ph = S.hover >= 0 ? posAt(fh, S.hover) : null;
+      chk("hover_picks_point", !!ph && ph[0] === p0[0] && ph[1] === p0[1]);
+      cv.dispatchEvent(new PointerEvent("pointerleave")); chk("hover_clears", S.hover === -1);
+      render(); const nl = e.steps.filter((s) => s.calls.some((c) => c.loss != null)).length;
+      chk("loss_line_one_point_per_scored_step", !!LG && nl > 0 && LG.pts.length === nl, [LG && LG.pts.length, nl]);
+      const sr = scrub.getBoundingClientRect();
+      scrub.dispatchEvent(new PointerEvent("pointermove", { clientX: sr.left + sr.width * .1, clientY: sr.top + 10, bubbles: true }));
+      chk("timeline_hover_tip", !$("ltip").hidden && /^Step \d+ · /.test($("ltip").textContent), $("ltip").textContent);
+      scrub.dispatchEvent(new PointerEvent("pointerleave")); chk("timeline_tip_clears", $("ltip").hidden);
+      const th = de.dataset.theme; click($("theme")); render();
+      chk("theme_toggle", de.dataset.theme !== th && items().length === T); click($("theme")); render();
+      const other = D.episodes.findIndex((x, i) => i !== d4 && x.kind === "demo");
+      S.view.z = 2.5; change($("ep"), String(other)); render();
+      chk("episode_change_resets", S.ep.id === D.episodes[other].id && S.view.z === 1 && S.t === 1 && S.active === 0);
+      chk("no_external_resources", !document.querySelector("img[src],link[href],script[src],iframe"));
+      load(d4); render();
+      chk("no_document_scroll_after_interaction", noScroll(), [de.scrollWidth, de.scrollHeight, de.clientWidth, de.clientHeight]);
+    } catch (err) {
+      chk("selftest_completed", false, String(err && err.stack || err));
     }
-    $.loss.querySelector(`rect.lm[data-k="${role(4)}"]`).dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    chk("history_click_selects", S.ai === role(4));
-    setTab("code");
-    chk("synchronised_panels", $.aSel.value === String(S.ai) && $.slider.value === String(S.ai) && $.status.textContent.indexOf(att().event_id) >= 0
-      && $.panel.textContent.indexOf(att().feedback.split("\n")[0]) >= 0);
-    setTab("transcript");
-    const selMsg = $.panel.querySelector(".msg.selected");
-    chk("transcript_synchronised", !!selMsg && selMsg.dataset.req === String(att().request_index));
-    $.tabBtns.transcript.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-    chk("tabs_keyboard", S.tab === "curve");
-    setTab("points");
-    $.rFrom.value = "3"; $.rTo.value = "5"; $.rFrom.dispatchEvent(new Event("change"));
-    chk("history_range", $.loss.querySelectorAll("rect.lm").length === 3);
-    $.rReset.click(); chk("history_range_reset", $.loss.querySelectorAll("rect.lm").length === A.length);
-    $.slider.value = "0"; $.slider.dispatchEvent(new Event("input"));
-    chk("slider_selects", S.ai === 0 && $.aSel.value === "0");
-    $.aSel.value = String(A.length - 1); $.aSel.dispatchEvent(new Event("change"));
-    chk("selector_selects_final", S.ai === A.length - 1 && $.slider.value === String(A.length - 1));
-    chk("playback_initially_paused", S.timer === null && $.play.getAttribute("aria-pressed") === "false");
-    setAttempt(A.length - 3);
-    $.play.click();
-    chk("play_starts", S.timer !== null && $.play.getAttribute("aria-pressed") === "true");
-    tick(); tick();
-    chk("playback_stops_at_final", S.timer === null && S.ai === A.length - 1);
-    const mid = role(4);
-    setAttempt(mid);
-    chk("ghosts_default_off", count(".ghost") === 0);
-    $.gB.value = "2"; $.gB.dispatchEvent(new Event("change"));
-    $.gA.value = "3"; $.gA.dispatchEvent(new Event("change"));
-    const want = [mid - 1, mid - 2, mid + 1, mid + 2, mid + 3].filter((k) => k >= 0 && k < A.length).reduce((s, k) => s + (A[k].overlay ? A[k].points.filter(finite).length : 0), 0);
-    const gl = [...$.geo.querySelectorAll(".ghost")];
-    const op = (list, dir, gap) => { const e = list.find((x) => x.dataset.dir === String(dir) && x.dataset.gap === String(gap)); return e ? +e.getAttribute("opacity") : null; };
-    chk("ghost_counts_exact", gl.length === want, [gl.length, want]);
-    chk("ghost_gaps_preserved", op(gl, -1, 1) === GHOST_OPACITY[0] && op(gl, -1, 2) === GHOST_OPACITY[1] && op(gl, 1, 1) === null
-      && op(gl, 1, 2) === null && op(gl, 1, 3) === GHOST_OPACITY[2], [op(gl, -1, 1), op(gl, -1, 2), op(gl, 1, 1), op(gl, 1, 2), op(gl, 1, 3)]);
-    setAttempt(role(1));
-    const g1 = [...$.geo.querySelectorAll(".ghost")];
-    chk("ghost_fading_monotone", op(g1, 1, 1) > op(g1, 1, 2) && op(g1, 1, 2) > op(g1, 1, 3) && op(gl, -1, 1) > op(gl, -1, 2) && op(g1, -1, 1) === null,
-      [op(g1, 1, 1), op(g1, 1, 2), op(g1, 1, 3)]);
-    setAttempt(mid);
-    chk("ghost_failed_attempts_listed", $.note.textContent.indexOf("no evaluable points, point_count") >= 0 && $.note.textContent.indexOf("no evaluable points, safety_denied") >= 0, $.note.textContent);
-    chk("ghost_window_bounded", (setAttempt(A.length - 1), $.gA.value === "3" && count(".ghost") === [1, 2].reduce((s, k) => s + (A[A.length - 1 - k].overlay ? A[A.length - 1 - k].points.length : 0), 0)));
-    setAttempt(mid);
-    chk("ghosts_do_not_intercept", gl.every((x) => x.parentNode.getAttribute("pointer-events") === "none"));
-    $.geo.querySelector('.pt[data-i="1"]').dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    chk("selection_unaffected_by_ghosts", S.pt === 1);
-    $.gB.value = "0"; $.gB.dispatchEvent(new Event("change")); $.gA.value = "0"; $.gA.dispatchEvent(new Event("change"));
-    chk("ghosts_off", count(".ghost") === 0);
-    chk("no_document_scroll_after_interaction", noScroll(), [de.scrollWidth, de.scrollHeight, de.clientWidth, de.clientHeight]);
-    const other = demos.find((x) => x[1] !== pick[1])[1];
-    $.zin.click();
-    $.epSel.value = String(other); $.epSel.dispatchEvent(new Event("change"));
-    chk("viewport_resets_on_curve_change", same(S.view, defaultView()) && S.ep.id === DATA.episodes[other].id);
-    $.geo.style.width = "380px"; $.geo.style.height = "380px"; drawGeo();
-    chk("equal_scale_resized", Math.abs(ratio() - 1) < 0.01, ratio());
-    size(); drawGeo();
-    chk("no_external_resources", !document.querySelector("img[src],link[href],script[src],iframe"));
-    $.selftest.textContent = JSON.stringify({ selftest: "e002-viewer", passed: R.every((c) => c.ok), viewport: [window.innerWidth, window.innerHeight], checks: R });
+    const pre = el("pre"); pre.id = "selftest";
+    pre.textContent = JSON.stringify({ selftest: "e002-viewer", passed: R.length > 0 && R.every((c) => c.ok), viewport: [innerWidth, innerHeight], checks: R });
+    document.body.append(pre);
   }
 
-  // ---------- start (URL fragment can preselect state for screenshots) ----------
-  layout();
-  setTab("points");
-  const q = new URLSearchParams(location.hash.slice(1));
-  selectEpisode(Math.max(0, DATA.episodes.findIndex((e) => e.id === q.get("ep"))));
-  size();
-  if (q.get("view")) { const p = q.get("view").split(",").map(Number); if (p.length === 3 && p.every(Number.isFinite)) S.view = { x: p[0], y: p[1], w: p[2], h: p[2] }; }
-  if (q.get("a")) { const k = S.ep.attempts.findIndex((a) => String(a.request_index) === q.get("a")); if (k >= 0) setAttempt(k); }
-  if (q.get("tab")) setTab(q.get("tab"));
-  const clamp3 = (v) => Math.max(0, Math.min(3, Math.floor(+v) || 0));
-  if (q.get("before")) { S.ghosts.before = clamp3(q.get("before")); $.gB.value = String(S.ghosts.before); }
-  if (q.get("after")) { S.ghosts.after = clamp3(q.get("after")); $.gA.value = String(S.ghosts.after); }
-  if (q.get("pt")) selectPoint(+q.get("pt"));
-  drawGeo();
-  drawLoss();
-  if (q.has("selftest")) selftest();
+  // ---------- start ----------
+  const h = new URLSearchParams(location.hash.slice(1));
+  document.documentElement.dataset.theme = h.get("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  readColors();
+  if (h.has("before")) $("gBefore").value = h.get("before");
+  S.ghosts = { before: +$("gBefore").value }; legend();
+  const start = Math.max(0, D.episodes.findIndex((e) => e.id === h.get("ep")));
+  load(start);
+  if (h.has("t")) S.t = clamp(+h.get("t"), 0, S.ep.steps.length);
+  if (h.get("code") === "1") setCode(true, true);
+  if (h.has("hover")) S.hover = +h.get("hover");
+  resize(); sizeLoss();
+  if (h.has("selftest")) setTimeout(selftest, 300);
+  if (h.has("perf")) {
+    // frame cost on the real clock (run without virtual time): draw + panel sync + timeline, across every run
+    const times = [];
+    D.episodes.forEach((_, i) => { load(i); for (let f = 0; f <= 120; f++) { S.t = (f / 120) * S.ep.steps.length; const t0 = performance.now(); render(); ctx.getImageData(0, 0, 1, 1); times.push(performance.now() - t0); } });
+    times.sort((a, b) => a - b);
+    const q = (u) => +times[Math.min(times.length - 1, Math.floor(times.length * u))].toFixed(2), pre = el("pre"); pre.id = "perf";
+    pre.textContent = JSON.stringify({ frames: times.length, median_ms: q(.5), p95_ms: q(.95), max_ms: q(1), viewport: [innerWidth, innerHeight] });
+    document.body.append(pre); load(start);
+  }
+  requestAnimationFrame((ts) => { S.last = ts; frame(ts); });
+  if (h.get("play") === "1") togglePlay();
 })();

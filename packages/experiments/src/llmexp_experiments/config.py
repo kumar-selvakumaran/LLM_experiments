@@ -7,14 +7,19 @@ PACKAGES = REPO / "packages"
 SPEC = REPO / "experiments" / "E002-contour-depth" / "v001" / "spec.md"
 SPEC_SHA256 = "a464f5a961cca2018d553e2577a2485e978a5055c2e62904e7d6aa1d59cf461c"  # journal E002-v001-A freeze
 SCRATCH = REPO / "scratch"
-OUTPUTS = Path(os.environ.get("E002_OUTPUTS") or REPO / "outputs" / "E002" / "v001").resolve()  # override: dev/tests only
+FORMAL_OUTPUTS = REPO / "outputs" / "E002" / "v001"
+OUTPUTS = Path(os.environ.get("E002_OUTPUTS") or FORMAL_OUTPUTS).resolve()  # override: dev/tests only
 if os.environ.get("E002_OUTPUTS") and not OUTPUTS.is_relative_to(SCRATCH.resolve()):
     raise SystemExit("E002_OUTPUTS must be inside the git-ignored scratch/ folder")
 APPDATA = SCRATCH / "cache" / "appdata"  # Inspect traces, sample buffers and view state stay in the project
 UV_CACHE = SCRATCH / "cache" / "uv"
 INSPECT_CACHE = SCRATCH / "cache" / "inspect"
 
-CAPS = {"download_bytes": 2 * 1024**3, "disk_bytes": 10 * 1024**3, "verification_s": 120 * 60}
+CAPS = {"download_bytes": 2 * 1024**3, "disk_bytes": 10 * 1024**3, "verification_s": 180 * 60}  # I006 A08-M1: 180 min
+# I006 A08-M1: verification time counts every formal, dev and ad hoc attempt ledger, plus unledgered time: the I005
+# dispatch diagnostic (117 s) and a conservative 1500 s for browser/screenshot checks and start-up outside ledgers.
+DEV_LEDGER_PARENT = SCRATCH / "dev"  # every A###/ledger.jsonl under each of its folders counts (dev, ad hoc, older roots)
+UNLEDGERED_VERIFICATION_S = 117 + 1500
 MOCK_MODEL = "openai-api/mock/e002-scripted"
 MOCK_MODEL_NAME = "e002-scripted"
 MOCK_API_KEY = "local-mock-no-credential"

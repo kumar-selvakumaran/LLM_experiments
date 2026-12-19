@@ -1,5 +1,7 @@
-"""A06: local replay and viewer, Python side (spec 8.1 viewer, 8.4 view, 8.5 row A06; increment I001 A06-V1..V3)."""
+"""A06: local replay and viewer, Python side (spec 8.1 viewer, 8.4 view, 8.5 row A06; increments I001 A06-V1..V3, viewer redesign)."""
+import html
 import http.client
+import itertools
 import json
 import math
 import random
@@ -165,3 +167,64 @@ def test_contour_projection_certified(manifest):
         assert abs(math.hypot(pr["q"][0] - x, pr["q"][1] - y) - pr["d_hi"]) <= 1e-8
         dmin = float(np.min(np.hypot(sample[:, 0] - x, sample[:, 1] - y)))
         assert pr["d_lo"] <= dmin + 1e-12 and pr["d_hi"] <= dmin + 1e-5
+
+
+def test_assign_minimum_cost_one_to_one():
+    """Viewer redesign: the display pairing between consecutive submissions is a minimum total squared-distance
+    one-to-one matching (checked against brute force), pairing min(n, m) points; the rest are -1."""
+    rng = random.Random(7)
+    for _ in range(300):
+        a = [[rng.uniform(-1, 1), rng.uniform(-1, 1)] for _ in range(rng.randint(0, 5))]
+        b = [[rng.uniform(-1, 1), rng.uniform(-1, 1)] for _ in range(rng.randint(0, 5))]
+        r = viewer.assign(a, b)
+        got = [i for i in r if i >= 0]
+        k = min(len(a), len(b))
+        assert len(r) == len(b) and len(got) == k and len(set(got)) == k
+        cost = lambda pairs: sum((a[i][0] - b[j][0]) ** 2 + (a[i][1] - b[j][1]) ** 2 for j, i in pairs)
+        best = min((cost(zip(js, ia)) for ia in itertools.permutations(range(len(a)), k)
+                    for js in itertools.combinations(range(len(b)), k)), default=0)
+        assert abs(cost((j, i) for j, i in enumerate(r) if i >= 0) - best) <= 1e-12
+    assert viewer.assign([[0, 0]], [[1e200, 0], [0, 1]]) == [-1, 0]  # huge finite coordinates: no overflow crash
+
+
+def test_code_lines_and_diff_marks():
+    """Viewer redesign code panel: highlighted lines are escaped and reproduce the code line by line; changed lines and
+    removal positions come from a line diff against the previous submission."""
+    code = 'import numpy as np\n# a < b & c\npoints = [[0.5, "x"]]\n\n'
+    lines = viewer.code_lines(code)
+    assert [html.unescape(re.sub(r"<[^>]+>", "", x)) for x in lines] == code.rstrip("\n").split("\n")
+    assert "<span" in lines[0] and "&lt;" in lines[1] and "<b" not in lines[1]
+    assert viewer.diff_marks(None, "a") == {"changed": [], "removed_before": [], "first": True}
+    assert viewer.diff_marks("a\nb\nc", "a\nB\nc\nd") == {"changed": [1, 3], "removed_before": [], "first": False}
+    assert viewer.diff_marks("a\nb\nc", "a\nc") == {"changed": [], "removed_before": [1], "first": False}
+
+
+def test_episode_view_follows_the_trajectory(controls):
+    """Viewer redesign data: one step per model call (plus an end step when the last model call made tool calls); every
+    submission appears once, in order; clouds hold the exact submitted coordinates; outcomes follow the scorer status;
+    rule flags match the overlay; no experiment details (seeds, certificates) are embedded."""
+    for cid in ("C02-exact-feedback", "C03-budget-overflow"):
+        events = controls[cid]["events"]
+        ov = viewer.overlay_for(events, bs.CircleGeometry(), fx.CIRCLE_R2, fx.CIRCLE_EPS)
+        v = viewer.episode_view(events, "control", [[[1.0, 0.0], [0.0, 1.0]]], ov)
+        calls = [e for e in events if e["type"] == "model_call"]
+        subs = [e for e in events if e["type"] == "submission"]
+        steps = v["steps"]
+        assert len(steps) == len(calls) + (1 if steps[len(calls) - 1]["calls"] else 0)  # a final reply without a tool call is the end step
+        assert [s["text"] for s in steps[:len(calls)]] == [c.get("content") or "" for c in calls]
+        flat = [c for s in steps for c in s["calls"]]
+        assert len(flat) == len(subs) and [c["feedback"] for c in flat] == [e["feedback"] or "" for e in subs]
+        assert steps[-1]["end"] == viewer.STOP_WORDS[events[-1]["reason"]]
+        with_pts = [e for e in subs if e["points"]]
+        assert [c["p"] for c in v["clouds"]] == [[[float(x), float(y)] for x, y in e["points"]] for e in with_pts]
+        assert [c["cloud"] for c in flat if c["cloud"] is not None] == list(range(len(with_pts)))
+        for c, e in zip(flat, subs):
+            assert (c["outcome"] == "rule") == (e["status"] == bs.EVALUATED and not e["feasible"] and e["phase"] != "overflow")
+            assert (c["outcome"] == "none") == (e["status"] != bs.EVALUATED or e["phase"] == "overflow")
+            assert ("loss" in c) == (e["status"] == bs.EVALUATED)
+            if c["cloud"] is not None and e["id"] in ov:
+                want = [(0 if r["domain_ok"] else 1) | (2 if r["violates_with"] else 0) for r in ov[e["id"]]["points"]]
+                assert v["clouds"][c["cloud"]]["f"] == want
+        assert len(v["match"]) == len(v["clouds"]) and all(len(m) == len(c["p"]) for m, c in zip(v["match"], v["clouds"]))
+        blob = json.dumps(v).lower()
+        assert "seed" not in blob and "certificate" not in blob

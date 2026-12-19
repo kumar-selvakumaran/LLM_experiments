@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -101,10 +102,14 @@ def ledger_add(d: Path, stage: str, started: str, elapsed_s: float, status: str,
 
 
 def cumulative_verification_s() -> float:
-    total = 0.0
-    for a in sorted(config.OUTPUTS.glob("A[0-9][0-9][0-9]/ledger.jsonl")):
-        for line in a.read_text(encoding="utf-8").splitlines():
-            total += json.loads(line)["elapsed_s"]
+    total = float(config.UNLEDGERED_VERIFICATION_S)
+    dev = config.DEV_LEDGER_PARENT
+    roots = {Path(r).resolve() for r in (config.FORMAL_OUTPUTS, config.OUTPUTS,
+                                         *(p for p in (dev.iterdir() if dev.exists() else ()) if p.is_dir()))}
+    for root in sorted(roots):
+        for a in sorted(root.glob("A[0-9][0-9][0-9]/ledger.jsonl")):
+            for line in a.read_text(encoding="utf-8").splitlines():
+                total += json.loads(line)["elapsed_s"]
     return total
 
 
@@ -117,7 +122,7 @@ def check_caps(stage: str):
     if r["incremental_disk_bytes"] > config.CAPS["disk_bytes"]:
         over.append(f"disk {r['incremental_disk_bytes']} B > 10 GiB")
     if used_s > config.CAPS["verification_s"]:
-        over.append(f"verification {used_s:.0f} s > 120 min")
+        over.append(f"verification {used_s:.0f} s > {config.CAPS['verification_s'] // 60} min")
     if over:
         raise SystemExit(f"{stage}: Stage A cap exceeded: {'; '.join(over)}")
     return r, used_s
@@ -169,17 +174,56 @@ def install_network_guard():
         windows_events.IocpProactor.sendto = guarded_sendto
 
 
+CAP_MARGIN_S = 180  # I006 A08-M1: stop this long before the cap; bounds container removal and process-tree kill
+WORKER_PREFIX = "e002w-"
+
+
+def cap_watchdog(d: Path | None, name: str, t0: float, started: str) -> threading.Timer:
+    """I006 A08-M1: stop a running stage before the cumulative verification cap. A timer fires at the remaining
+    allowance minus CAP_MARGIN_S, removes worker containers, records the stage time and kills the stage's process tree."""
+    remaining = config.CAPS["verification_s"] - cumulative_verification_s() - CAP_MARGIN_S
+    if remaining <= 0:
+        raise SystemExit(f"{name}: Stage A verification cap: {remaining + CAP_MARGIN_S:.0f} s left, within the {CAP_MARGIN_S} s stop margin")
+
+    def stop():  # every step bounded (at most 3 x 30 s, inside CAP_MARGIN_S); always exits
+        try:
+            ids = subprocess.run(["docker", "ps", "-aq", "--filter", f"name={WORKER_PREFIX}"], capture_output=True,
+                                 text=True, timeout=30).stdout.split()
+            if ids:
+                subprocess.run(["docker", "rm", "-f", *ids], capture_output=True, timeout=30)
+        except Exception:
+            pass  # still record and stop
+        try:
+            if d is not None and d.exists():  # minimal record: resources() may block
+                with open(d / "ledger.jsonl", "a", encoding="utf-8", newline="\n") as f:
+                    f.write(json.dumps({"stage": name, "started_utc": started, "ended_utc": utc(), "status": "cap_stop",
+                                        "elapsed_s": round(time.monotonic() - t0, 3)}, sort_keys=True) + "\n")
+            print(f"{name}: stopped before the Stage A verification cap", file=sys.stderr, flush=True)
+            kill = (["taskkill", "/T", "/F", "/PID", str(os.getpid())] if os.name == "nt"
+                    else ["pkill", "-9", "-P", str(os.getpid())])
+            subprocess.run(kill, capture_output=True, timeout=30)
+        finally:
+            os._exit(3)
+
+    t = threading.Timer(remaining, stop)
+    t.daemon = True
+    t.start()
+    return t
+
+
 class Stage:
-    """Context manager timing one CLI stage into the attempt ledger."""
+    """Context manager timing one CLI stage into the attempt ledger, with the cap watchdog running throughout."""
 
     def __init__(self, d: Path, name: str):
         self.d, self.name = d, name
 
     def __enter__(self):
         self.t0, self.started = time.monotonic(), utc()
+        self.watchdog = cap_watchdog(self.d, self.name, self.t0, self.started)
         return self
 
     def __exit__(self, et, ev, tb):
+        self.watchdog.cancel()
         status = "ok" if et is None else f"failed: {et.__name__}: {ev}"
         if self.d.exists():
             ledger_add(self.d, self.name, self.started, time.monotonic() - self.t0, status)

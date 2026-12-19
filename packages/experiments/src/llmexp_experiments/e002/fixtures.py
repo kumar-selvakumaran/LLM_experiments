@@ -124,9 +124,10 @@ def control_fixtures() -> dict:
         step("Unknown tool.", [call(GOOD, name="evaluate")]),
         step("Malformed JSON arguments.", [{"name": TOOL_NAME, "arguments": "{not json"}]),
         step("Extra property.", [{"name": TOOL_NAME, "arguments": json.dumps({"code": GOOD, "x": 1})}]),
-        step("Two calls in one response.", [call(GOOD), call(GOOD)]),
+        step("Mixed calls in one response.", [call(GOOD), {"name": TOOL_NAME, "arguments": "{not json"},
+                                              call("[[0.5, 0], [0, 1]]"), call(DENIED_CODE)]),
     ]
-    used = 5
+    used = 7
     while used < 98:
         budget.append(step(f"Submission {used + 1}.", [call(GOOD)]))
         used += 1

@@ -1,0 +1,54 @@
+<div id="app">
+<header class="top">
+  <div class="top-l">
+  <div class="brand"><svg class="logo" viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="13" r="2.2"/><circle cx="10" cy="7" r="2.2"/><circle cx="15" cy="11" r="2.2"/><path d="M5 13 L10 7 L15 11"/></svg>E002 replay</div>
+  <select id="ep" class="select" aria-label="Run"></select>
+  <span id="scripted" class="pill" title="These runs come from trusted scripts that imitate an agent. They show how the viewer works, not how a model behaves.">Scripted demo · not a model</span>
+  </div>
+  <div class="top-r"><h2>What the agent did</h2><span class="hint">Click a step to go there</span><span class="grow"></span>
+  <button id="theme" class="icon-btn" aria-label="Switch between light and dark theme" title="Light or dark theme"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M10 3.5 A6.5 6.5 0 0 1 10 16.5 Z" class="fill"/></svg></button></div>
+</header>
+<main class="main">
+  <section class="stage" aria-label="Point cloud">
+    <div class="stage-head">
+      <div class="now"><span id="nowStep" class="now-step"></span><span id="nowChip"></span><span id="nowWhy" class="now-why"></span></div>
+      <button id="toCode" class="btn" title="Show the code of this step (C)">Show code <span aria-hidden="true">→</span></button>
+    </div>
+    <div class="viewport">
+      <div id="track" class="track">
+        <div class="panel plot-panel">
+          <div class="canvas-box"><canvas id="cv" aria-label="Animated point cloud of the agent's submissions"></canvas>
+          <div id="notice" class="notice" hidden></div>
+          <div class="plot-tools" role="group" aria-label="Layers">
+            <button class="tog" data-layer="curve" aria-pressed="true">True curve</button>
+            <button class="tog" data-layer="paths" aria-pressed="true">Paths</button>
+            <label class="tog sel" title="Ghosts of earlier submissions, fainter the further back">Earlier
+              <select id="gBefore" aria-label="Earlier submissions shown as ghosts"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3" selected>3</option><option value="5">5</option><option value="-1">All</option></select></label>
+            <button id="reset" class="tog" title="Reset zoom and pan (double-click the plot)">Reset view</button>
+          </div>
+          <div id="legend" class="legend"></div></div>
+        </div>
+        <div class="panel code-panel">
+          <div class="code-head">
+            <button id="toPlot" class="btn" title="Back to the plot (Esc)"><span aria-hidden="true">←</span> Back to plot</button>
+            <span id="codeTitle" class="code-title"></span>
+            <span class="code-key"><i class="mk add"></i>Changed since the last submission <i class="mk del"></i>Lines removed here</span>
+          </div>
+          <div id="code" class="code" tabindex="0" aria-label="Submitted code"></div>
+        </div>
+      </div>
+    </div>
+    <div class="transport">
+      <button id="prev" class="icon-btn" aria-label="Previous step" title="Previous step (←)"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="fill" d="M6 4h2v12H6zM16 4v12L9 10z"/></svg></button>
+      <button id="play" class="play" aria-label="Play" title="Play or pause (Space)"><svg viewBox="0 0 20 20" aria-hidden="true"><path id="playIcon" class="fill" d="M6 3.5v13l11-6.5z"/></svg></button>
+      <button id="next" class="icon-btn" aria-label="Next step" title="Next step (→)"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="fill" d="M12 4h2v12h-2zM4 4v12l7-6z"/></svg></button>
+      <div id="scrub" class="scrub"><canvas id="lc" aria-hidden="true"></canvas><div id="ticks" class="ticks" aria-hidden="true"></div><input id="t" type="range" min="0" max="1" step="0.001" value="0" aria-label="Position in the run. The line above shows the loss of each scored submission, lower is better."><div id="ltip" class="ltip" hidden></div></div>
+      <span id="stepCount" class="count"></span>
+      <select id="speed" class="select" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+    </div>
+  </section>
+  <aside class="steps" aria-label="Agent steps">
+    <ol id="list" class="list"></ol>
+  </aside>
+</main>
+</div>

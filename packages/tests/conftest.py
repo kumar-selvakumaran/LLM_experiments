@@ -13,6 +13,11 @@ _T0, _STARTED = time.monotonic(), evidence.utc()  # before the heavy framework i
 _RESULTS = {}
 _COLLECT = {"selected": 0, "deselected": 0, "full_suite": False}
 evidence.install_network_guard()  # same loopback-only guard as the CLI
+_FOLDER = evidence.newest_attempt()
+if _FOLDER is None or (_FOLDER / "summary.json").exists():  # never write into an audited attempt: record ad hoc
+    _FOLDER = config.DEV_LEDGER_PARENT / "adhoc" / "A001"
+    _FOLDER.mkdir(parents=True, exist_ok=True)
+_WATCHDOG = evidence.cap_watchdog(_FOLDER, "tests", _T0, _STARTED)  # I006 A08-M1 stop before the cap
 
 from llmexp_benchmarks import manifest as mf  # noqa: E402
 from llmexp_benchmarks import scorer as bs  # noqa: E402
@@ -47,7 +52,8 @@ def pytest_runtest_logreport(report):
 
 
 def pytest_sessionfinish(session, exitstatus):
-    folder = evidence.newest_attempt()
+    _WATCHDOG.cancel()
+    folder = _FOLDER
     if folder is None:
         return
     elapsed = time.monotonic() - _T0

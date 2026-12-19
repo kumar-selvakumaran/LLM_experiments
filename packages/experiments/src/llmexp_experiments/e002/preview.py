@@ -66,6 +66,18 @@ def _edge_dump(html, profile, window) -> dict:
     return json.loads(m.group(1).replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
 
 
+def edge_perf(html, profile, size) -> dict:
+    """Frame cost (draw, panel sync and timeline) over every run, on the real clock: no virtual time, which would freeze it.
+    Informational: depends on the machine and headless software rendering."""
+    r = subprocess.run([str(config.EDGE), *viewer.EDGE_FLAGS, f"--user-data-dir={profile}", f"--window-size={size[0]},{size[1]}",
+                        "--dump-dom", html.resolve().as_uri() + "#perf"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
+    m = re.search(r'<pre id="perf">(.*?)</pre>', r.stdout, re.S)
+    if not m:
+        return {"error": "no perf output", "stderr_tail": r.stderr[-800:]}
+    return json.loads(m.group(1).replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
+
+
 def edge_selftest(html, profile, size) -> dict:
     """Run the in-page self-test with the window calibrated so the CSS viewport equals `size` exactly (headless Edge
     --dump-dom subtracts browser chrome from --window-size); pass only at the exact viewport."""
@@ -157,17 +169,19 @@ def run(attempt: str, log=print) -> int:
             html = vd / "index.html"
             evd.write_once(html, viewer.build_html(viewer.build_data(d, ov)))
             profile = config.SCRATCH / "cache" / "edge-profile"
-            shots = [viewer.screenshot(html, vd / name, frag, profile, config.EDGE, size) for name, frag, size, _ in screenshot_plan(priv, ov)]
+            shots = [viewer.screenshot(html, vd / name, frag, profile, config.EDGE, size) for name, frag, size, _ in screenshot_plan()]
             runs = {f"{w}x{h}": edge_selftest(html, profile, (w, h)) for w, h in VIEWPORTS}
-            st = {"passed": all(r.get("passed") is True for r in runs.values()), "runs": runs}
+            st = {"passed": all(r.get("passed") is True for r in runs.values()), "runs": runs,
+                  "frame_ms_informational": edge_perf(html, profile, VIEWPORTS[-1])}
             evd.write_once(vd / "selftest.json", st)
             evd.write_once(vd / "README.md", OPERATOR_README.format(attempt=attempt, shots="\n".join(
-                f"- {name} ({size[0]}x{size[1]}): {cap}" for name, _, size, cap in screenshot_plan(priv, ov))))
+                f"- {name} ({size[0]}x{size[1]}): {cap}" for name, _, size, cap in screenshot_plan())))
             evd.write_once(vd / "acceptance_checklist.md", CHECKLIST)
             unresolved = sum(o["projection"] != "certified" for e in ov["episodes"].values() for v in e["submissions"].values() for o in v["points"])
             result["viewer"] = {"index_sha256": evd.sha256_file(html), "overlay_sha256": evd.sha256_file(vd / "overlay.json"),
                                 "unresolved_projections": unresolved, "screenshots": shots, "selftest_passed": st["passed"],
-                                "selftest_checks": {k: len(r.get("checks", [])) for k, r in runs.items()}}
+                                "selftest_checks": {k: len(r.get("checks", [])) for k, r in runs.items()},
+                                "frame_ms_informational": st["frame_ms_informational"]}
             result["timings_s"]["viewer"] = round(time.monotonic() - t, 1)
             bad = [r for r in rows if r.get("infrastructure_error") or r["unexpected_requests"]
                    or r["model_calls"] != r["endpoint_records"] or r["model_calls"] != r["inspect_model_events"]
@@ -189,25 +203,17 @@ def run(attempt: str, log=print) -> int:
 VIEWPORTS = ((1280, 720), (1440, 900))
 
 
-def screenshot_plan(priv: Path, ov: dict) -> list:
-    """(file, URL fragment, viewport, caption) on demo-d4-o1. The zoom frame is the viewer's zoom-to-point frame for
-    point 0 of the high-loss batch: its r-neighbourhood and nearest-curve segment, margin r."""
-    ev = [json.loads(x) for x in (priv / "episodes" / "demo-d4-o1.events.jsonl").read_text(encoding="utf-8").splitlines()]
-    n, r = ev[0]["n"], float(Fraction(ov["episodes"]["demo-d4-o1"]["r2"])) ** 0.5
-    s1 = next(e for e in ev if e["type"] == "submission" and e["request_index"] == 1)
-    o = ov["episodes"]["demo-d4-o1"]["submissions"][s1["id"]]["points"][0]
-    xs, ys = [o["p"][0] - r, o["p"][0] + r, o["q"][0]], [o["p"][1] - r, o["p"][1] + r, o["q"][1]]
-    w = max(max(xs) - min(xs), max(ys) - min(ys)) + 2 * r
-    z = f"view={(max(xs) + min(xs)) / 2 - w / 2!r},{(max(ys) + min(ys)) / 2 - w / 2!r},{w!r}"
-    return [("overview-1280x720.png", "ep=demo-d4-o1&a=2", (1280, 720), "witness batch, default view, overlays on (no page scroll)"),
-            ("overview-1440x900.png", "ep=demo-d4-o1&a=2", (1440, 900), "same state at the second desktop viewport"),
-            ("zoom-before.png", "ep=demo-d4-o1&a=1&pt=0", (1440, 900), "before zoom: high-loss random batch, point 0 selected"),
-            ("zoom-after.png", f"ep=demo-d4-o1&a=1&pt=0&{z}", (1440, 900), "after zoom to point 0: r-circle and nearest-curve segment"),
-            ("zoom-attempt-change.png", f"ep=demo-d4-o1&a=2&{z}", (1440, 900), "same frame after changing to the witness attempt (view kept, selection cleared)"),
-            ("violation.png", f"ep=demo-d4-o1&a=4&view=-1.3,-1.3,2.6&pt={n - 2}", (1440, 900),
-             f"out-of-domain duplicate: domain squares, violation rings, connector from point {n - 2}"),
-            ("ghosts.png", "ep=demo-d4-o1&a=2&before=1&after=3", (1440, 900), "witness with earlier 1 (high-loss) and later 3 (incl. wrong-count, no evaluable points)"),
-            ("transcript-1280x720.png", "ep=demo-d4-o1&a=6&tab=transcript", (1280, 720), "denied attempt: transcript tab synchronised, no invented values")]
+def screenshot_plan() -> list:
+    """(file, URL fragment, viewport, caption). t is the position in the run: step k has settled at t = k."""
+    return [("overview-1280x720.png", "ep=demo-d4-o1&t=2&theme=dark", (1280, 720), "step 2 settled: points on the curve, paths and earlier ghosts (no page scroll)"),
+            ("overview-1440x900.png", "ep=demo-d4-o1&t=2&theme=dark", (1440, 900), "same state at the second desktop viewport"),
+            ("glide.png", "ep=demo-d4-o1&t=1.38&theme=dark", (1440, 900), "mid-glide from step 1 to step 2: matched points moving"),
+            ("rule-break.png", "ep=demo-d4-o1&t=4&theme=dark", (1440, 900), "step 4: outside-the-square and too-close marks"),
+            ("no-new-points.png", "ep=demo-d4-o1&t=6&theme=dark", (1440, 900), "a step without new points: last points faded, notice shown"),
+            ("code.png", "ep=demo-d4-o1&t=3&code=1&theme=dark", (1440, 900), "code panel: highlighted code, lines changed since the previous submission"),
+            ("hover-path.png", "ep=demo-d4-o1&t=3&hover=10&theme=dark", (1440, 900), "hovered point: its whole path"),
+            ("light-theme.png", "ep=demo-d6-o2&t=3&theme=light", (1440, 900), "light theme"),
+            ("control-1280x720.png", "ep=C03-budget-overflow&t=8&theme=dark", (1280, 720), "99-step control: outcome timeline and loss line")]
 
 
 OPERATOR_README = """# E002 Stage A replay, attempt {attempt}
@@ -226,13 +232,13 @@ Private, local and read-only. Scripted fixtures only; not model output.
 
 ## Controls
 
-- Header: episode selector; attempt selector, Prev/Next, slider; Play/Pause (starts paused, stops at the final attempt) and speed.
-- Snapshots: earlier 0-3 (hollow circles) and later 0-3 (hollow triangles) recorded point sets; default 0; evaluated batches only.
-- Plot: wheel zoom at the pointer, drag to pan, +, -, Reset, Domain, Points (fit all finite points) and Point (zoom to selection).
-- Keyboard on the plot: + and - zoom, arrows pan, 0 reset, f fit points, d fit domain.
-- Toggles (default on): Segments, r-circles, Violations, Contour; Witness default off.
-- History: click a marker to select its attempt; From/To restrict the request range, All resets.
-- Tabs: Points (click or Enter on a row selects), Code (code and the public feedback), Transcript, Curve (certificate).
+- Header: run selector; light or dark theme.
+- Plot: points glide from each submission to the next (nearest-match pairing, display only; settled points are the exact submitted values). Paths show where each point came from. Earlier submissions appear as ghosts, fainter further back (Earlier: 0, 1, 2, 3, 5 or All; default 3).
+- Plot: wheel zoom at the pointer, drag to pan, double-click or Reset view. Toggles: True curve, Paths. Hover a point to follow its path.
+- Timeline: Play/Pause, previous and next step, speed. The bar is coloured by each step's outcome; the line above is the loss (log scale; hover for values). Click or drag to move.
+- Steps: one card per model call with its outcome (symbol and word), action, all reasoning and text, and the feedback under "What the agent was told".
+- Code: Show code, View code or C slides the code in, with lines changed since the previous submission marked; Back to plot or Esc returns.
+- Keyboard: Space play or pause, Left and Right step, Home and End, C code, Esc back.
 
 ## Files
 
@@ -250,16 +256,13 @@ CHECKLIST = """# Manual acceptance checklist (owner walkthrough)
 
 Tick each item in the running viewer. Automated equivalents are in selftest.json.
 
-- [ ] No page scroll at 1280x720 and 1440x900; plot, status, attempt controls and tabs visible.
-- [ ] Episode change resets the view; attempt change keeps the view and clears the selected point.
-- [ ] Attempt selector, Prev/Next, slider and history-marker click select the same attempt everywhere.
-- [ ] Play starts from the current attempt, advances one recorded attempt per step and stops at the final one.
-- [ ] Wheel zoom centres on the pointer; drag pans; +, -, Reset, Domain, Points and Point work; circles stay circular.
-- [ ] Keyboard on the plot: + - arrows 0 f d.
-- [ ] Clicking a point selects its table row; Enter on a row selects the point; status line shows its details.
-- [ ] Segments and r-circles toggle independently; Violations shows rings, squares and the selected connector.
-- [ ] Duplicate attempt: both duplicated points ringed; out-of-domain attempt: squares outside the domain box.
-- [ ] Wrong-count attempt: points only, no loss or projection claims; denied attempt: no points, "no loss".
-- [ ] Earlier/later snapshots: counts match the legend; failed attempts listed without points; selection unaffected.
-- [ ] History From/To range and All; Code, Transcript and Curve tabs scroll inside the panel.
+- [ ] No page scroll at 1280x720 and 1440x900; plot, timeline and steps visible.
+- [ ] Play moves smoothly through the run and stops at the end; Prev/Next, timeline, card click and keyboard select the same step.
+- [ ] Points glide between submissions; paths and earlier ghosts make the trajectory readable; Earlier 0 and All work.
+- [ ] Rule breaks: amber ring for too close, red square for outside the square; a step without new points shows the last points faded with a notice.
+- [ ] Each card shows the outcome (symbol and word), the action and all reasoning and text; feedback under "What the agent was told".
+- [ ] Show code, View code and C slide the code in with changed lines marked; Back to plot and Esc return.
+- [ ] The loss line marks the current step; hovering the timeline shows step, outcome and loss.
+- [ ] Wheel zoom at the pointer, drag to pan, Reset view and double-click; hovering a point follows its path.
+- [ ] Changing the run resets the view; light and dark themes are readable.
 """

@@ -11,6 +11,7 @@ from deepagents import HarnessProfile, create_deep_agent, register_harness_profi
 from deepagents.profiles import GeneralPurposeSubagentProfile
 from langchain.agents.middleware import AgentMiddleware, hook_config
 from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.output_parsers.openai_tools import parse_tool_call
 from langchain_core.tools import StructuredTool
 from langchain_openai import ChatOpenAI
 
@@ -28,6 +29,8 @@ ATTEMPT_EXHAUSTION = "attempt_exhaustion"
 TOKEN_EXHAUSTION = "generated_token_exhaustion"
 CONTEXT_EXHAUSTION = "context_exhaustion"
 
+
+RAW_TOOL_CALLS = "e002_raw_tool_calls"  # provider tool calls in emitted order (response metadata, never sent to the model)
 
 CODE_SCHEMA = {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"],
                "additionalProperties": False}
@@ -91,14 +94,14 @@ class Controller:
         if not msg.tool_calls and not msg.invalid_tool_calls:
             self.stop_reason = NORMAL_STOP if self.used else NO_SUBMISSION
 
-    def handle_call(self, tc: dict, multi: bool) -> str:
+    def handle_call(self, tc: dict, ambiguous: bool = False) -> str:
         if self.used >= self.limits.max_calls:
             kind, payload = "overflow", None
         else:
             self.used += 1
             args = tc.get("args")
-            if multi:
-                kind, payload = "invalid", "multiple tool calls in one response"
+            if ambiguous:
+                kind, payload = "invalid", "missing or duplicate tool call id"
             elif tc.get("name") != self.tool_name:
                 kind, payload = "invalid", f"unknown tool {tc.get('name')!r}"
             elif not (isinstance(args, dict) and set(args) == {"code"} and isinstance(args["code"], str)):
@@ -108,6 +111,38 @@ class Controller:
         text = self.respond(kind, payload, self.used, tc)
         self._log(event="tool_response", call_id=tc.get("id"), kind=kind, used=self.used)
         return text
+
+
+def emitted_order(m: AIMessage) -> list:
+    """The response's tool calls in the provider's emitted order, unparseable ones as counted invalid calls. Uses the
+    raw provider list recorded by OrderedChatOpenAI when present (LangChain splits valid and invalid calls apart)."""
+    raw = (m.response_metadata or {}).get(RAW_TOOL_CALLS)
+    if raw is None:
+        raw_calls = list(m.tool_calls) + [{"name": c.get("name") or "", "args": {"__unparseable__": c.get("args")},
+                                           "id": c.get("id"), "type": "tool_call"} for c in m.invalid_tool_calls]
+        return raw_calls
+    out = []
+    for r in raw:
+        try:
+            out.append(parse_tool_call(r, return_id=True))
+        except Exception:  # same rule LangChain applies when it builds invalid_tool_calls
+            f = r.get("function") or {}
+            out.append({"name": f.get("name") or "", "args": {"__unparseable__": f.get("arguments")}, "id": r.get("id"),
+                        "type": "tool_call"})
+    return out
+
+
+class OrderedChatOpenAI(ChatOpenAI):
+    """ChatOpenAI that also keeps each response's raw tool calls, in emitted order, in response metadata."""
+
+    def _create_chat_result(self, response, generation_info=None):
+        result = super()._create_chat_result(response, generation_info)
+        rd = response if isinstance(response, dict) else response.model_dump(exclude={"choices": {"__all__": {"message": {"parsed"}}}}, warnings=False)
+        for gen, choice in zip(result.generations, rd.get("choices") or []):
+            raw = (choice.get("message") or {}).get("tool_calls")
+            if raw and isinstance(gen.message, AIMessage):
+                gen.message.response_metadata[RAW_TOOL_CALLS] = [dict(r) for r in raw]
+        return result
 
 
 class BudgetMiddleware(AgentMiddleware):
@@ -138,10 +173,8 @@ class BudgetMiddleware(AgentMiddleware):
         for i, m in enumerate(msgs):
             if isinstance(m, AIMessage):
                 self.ctl.on_response(m)
-                if m.invalid_tool_calls:
-                    calls = list(m.tool_calls) + [
-                        {"name": c.get("name") or "", "args": {"__unparseable__": c.get("args")}, "id": c.get("id"),
-                         "type": "tool_call"} for c in m.invalid_tool_calls]
+                calls = emitted_order(m)
+                if calls != list(m.tool_calls) or m.invalid_tool_calls:
                     msgs[i] = m.model_copy(update={"tool_calls": calls, "invalid_tool_calls": []})
         return response
 
@@ -151,22 +184,34 @@ class BudgetMiddleware(AgentMiddleware):
     async def awrap_model_call(self, request, handler):
         return self._finish(await handler(self._prepare(request)))
 
-    # -- tool calls: counted and answered here; LangChain never runs the tool body
-    @staticmethod
-    def _multi(state) -> bool:
+    # -- tool calls (I005/I006): each call of a response is an independent submission, answered right after the model
+    # call one at a time in emitted order. Every call then has its ToolMessage, so the agent router never dispatches
+    # it to the parallel tools node (langchain.agents.factory._pending_tool_call_sends: answered calls "are never
+    # sent to the tools node") and the next model call sees all replies together.
+    def _answer(self, state):
         msgs = state.get("messages", []) if isinstance(state, dict) else getattr(state, "messages", [])
-        last = next((m for m in reversed(msgs) if isinstance(m, AIMessage)), None)
-        return last is not None and len(last.tool_calls) > 1
+        last = msgs[-1] if msgs else None
+        if not isinstance(last, AIMessage) or not last.tool_calls:
+            return None
+        ids = [tc.get("id") for tc in last.tool_calls]
+        if not all(ids) or len(set(ids)) != len(ids):  # replies cannot be associated: charge, never execute, stop
+            for tc in last.tool_calls:
+                self.ctl.handle_call(tc, ambiguous=True)
+            raise RuntimeError(f"ambiguous tool call ids {ids}: episode stopped without execution")
+        return {"messages": [ToolMessage(content=self.ctl.handle_call(tc), tool_call_id=tc["id"], name=tc.get("name") or "")
+                             for tc in last.tool_calls]}
+
+    def after_model(self, state, runtime):
+        return self._answer(state)
+
+    async def aafter_model(self, state, runtime):
+        return await asyncio.to_thread(self._answer, state)
 
     def wrap_tool_call(self, request, handler):
-        tc = request.tool_call
-        text = self.ctl.handle_call(tc, self._multi(request.state))
-        return ToolMessage(content=text, tool_call_id=tc["id"], name=tc.get("name") or "")
+        raise RuntimeError(f"tool call {request.tool_call.get('id')!r} reached tool dispatch; calls are answered after the model call")
 
     async def awrap_tool_call(self, request, handler):
-        tc = request.tool_call
-        text = await asyncio.to_thread(self.ctl.handle_call, tc, self._multi(request.state))
-        return ToolMessage(content=text, tool_call_id=tc["id"], name=tc.get("name") or "")
+        return self.wrap_tool_call(request, handler)
 
 
 def _never_called(code: str) -> str:
@@ -179,8 +224,7 @@ def build_agent(ctl: Controller, tool_description: str, system_prompt: str, base
     register_profile()
     tool = StructuredTool.from_function(_never_called, name=ctl.tool_name, description=tool_description,
                                         args_schema=CODE_SCHEMA)
-    model = ChatOpenAI(model=MODEL_ALIAS, api_key=api_key, base_url=base_url, max_retries=0,
-                       model_kwargs={"parallel_tool_calls": False})
+    model = OrderedChatOpenAI(model=MODEL_ALIAS, api_key=api_key, base_url=base_url, max_retries=0)
     return create_deep_agent(model, [tool], system_prompt=system_prompt, middleware=[BudgetMiddleware(ctl)])
 
 
