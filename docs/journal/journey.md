@@ -180,3 +180,11 @@ The owner selected "Approve B and conditional C with these limits (Recommended)"
   "approved": true
 }
 ```
+
+## 2026-12-18 | E001-P1. Owner-requested pause [Owner]
+
+The owner explicitly asked to pause auto-research and will say when ready to resume. Suspend action on E001-v002-B/C and all new campaign implementation, inference, paid operations and checkpoint downloads until the owner resumes. Preserve approvals E001-D5/B/C as historical decisions, and preserve the frozen protocol at 1746cfe. No scientific changes. The pause request was sent directly through a-talk at 20261219T025350Z. At the checkpoint implementation worktree was clean at 992613c, with Stage A R001 verified and the paired evidence copy intact. The raw pytest log at the exact commit was independently inspected and its SHA-256 confirmed: 7ff5a64c6c6fa6be3b95b69f63e40051523e8936fa0865f6bf9a31d52435f668, 53 passed in 201.97 s and exit 0, clean before and after. This resolves the test evidence gap in I001.
+
+No private rental session record or L01-L10 operator output was present; no instance launch or paid model forward was reported. Actual account state remains under owner control. The owner created an evidence filesystem; keep it intact and account for ongoing charges if it contains data. No project job or experiment-monitor schedule was started by research. Correspondence remains opted in.
+
+Resume record: ignored scratch/auto-research/2026-12-18-e001-block-ablation/RESUME.md in the original checkout, SHA-256 d585e5b95db07980f686102ac3c84bf352dd9f886fe7ac5294f6d06d551dbcb8. It records exact revisions, evidence, roles, outstanding operator-plan fixes, price and security gates, and next steps. On resume verify current owner authority and actual code and plan status. Do not proceed until explicit resume.
