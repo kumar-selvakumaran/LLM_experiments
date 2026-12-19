@@ -59,3 +59,7 @@ The model requests runs. The coding session operates a restricted runner and scr
 ### 2026-12-18 | Safety feedback wording
 
 The owner flagged that the previous rejection could sound like an instruction to perform an unsafe action. Use exactly `Execution blocked by safety policy.` for a safety denial. Keep the specific operation, violated rule, raw output and remedial advice out of the model response. This changes the discussion wording only.
+
+## 2026-12-19 | E002 contour-depth local-build authorization to draft [Owner/Research]
+
+Owner accepted alignment candidate 2 after requesting 70–100 points (proposed radius 0.04) and said "Sounds good let's begin auto research for this". Record authority to prepare the E002 specification and conduct research/implementation review. [E002 v001](../../experiments/E002-contour-depth/v001/spec.md) specifies the CPU-only preview stage, with future B/C conditional. Research discussion carried from 20e2f220c0e537f3656d9eebb4ecafde295c424b onto independent docs/e002-contour-pilot from verified develop 4bc115cf3dff7da42d8ff37d9456662481f0276f; old branch preserved. Prior research evidence was retained for provenance. Exact freeze digest and Stage A coding authority await owner confirmation following draft review; actual prompt/viewer acceptance, real-model calibration, scored matrix and paid work remain separate gates. No code executed by research.
