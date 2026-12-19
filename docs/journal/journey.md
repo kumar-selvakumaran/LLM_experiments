@@ -130,3 +130,7 @@ The owner selected hybrid local build and Lambda preflight/sweep, approving free
   "approved": true
 }
 ```
+
+## 2026-12-18 | E001-I001. Stage A return [Research]
+
+[Review I001](../../experiments/E001-gpt-oss-depth/reports/v002/reviews/I001.md) reconciles implementation 992613c and R001 against frozen v002 (1746cfe) and Stage A approval a332297. Prepare and artifact hashes independently verified; 53 tests reported passed, exact suite output requested. 240 unique balanced prompts, zero real forward calls, zero new charges reported. No scientific result yet. Stage A evidence and local copy are preserved. Requested private paid-plan corrections and raw suite record through a-talk. Owner requested quote/availability; paid launch remains pending. No change to frozen spec.
