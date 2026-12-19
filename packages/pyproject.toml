@@ -1,0 +1,24 @@
+[project]
+name = "e002-workspace"
+version = "0.1.0"
+requires-python = ">=3.11.5, <3.12"
+dependencies = [
+    "llmexp-experiments",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["harness", "benchmarks", "experiments"]
+
+[tool.uv.sources]
+llmexp-experiments = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+]

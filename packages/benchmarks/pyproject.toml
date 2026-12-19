@@ -1,0 +1,12 @@
+[project]
+name = "llmexp-benchmarks"
+version = "0.1.0"
+description = "Contour generator, geometry certificates and verifier"
+requires-python = ">=3.11.5, <3.12"
+dependencies = [
+    "numpy==2.4.6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

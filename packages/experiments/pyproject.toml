@@ -1,0 +1,19 @@
+[project]
+name = "llmexp-experiments"
+version = "0.1.0"
+description = "E002 Inspect AI orchestration, evidence, audit and viewer"
+requires-python = ">=3.11.5, <3.12"
+dependencies = [
+    "inspect-ai==0.3.298",
+    "llmexp-benchmarks",
+    "llmexp-harness",
+    "pygments==2.21.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv.sources]
+llmexp-harness = { workspace = true }
+llmexp-benchmarks = { workspace = true }
