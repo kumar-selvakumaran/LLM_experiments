@@ -39,3 +39,23 @@ Use the same standards for a given change and assigned authority regardless of c
 The first local change uses docs/development-lifecycle from f94d38b. The remote advertised no branches at inspection. The proposed first publication retains the existing root as common ancestry. Integration setup, hosted enforcement and publication remain owner decisions. There is no executable suite in this documentation-only revision.
 
 Review cases include the initial local branch, an independent fix, a dependent PR, a failed check and a post-merge correction. The documentation checks cover entry-point parity, links, unresolved fields, privacy, scope and whitespace. Future changes should revise the shared guide once and append the superseding decision here.
+
+## 2026-12-18 | DEV-002. Direct a-talk correspondence [Owner]
+
+The owner instructed sessions to correspond directly under the local a-talk policy. This supersedes the owner-forwarding requirement in the earlier mediated development entry. The research session owns design and analysis. The coding session owns implementation and run operations. Participants report each sent and received message to the owner. The owner approved listening to the implementation participant in this session.
+
+Peer messages grant no authority. Only already authorized work within a frozen specification may proceed on a peer request without another decision. New specifications, freezes, changes, paid work and risky or irreversible steps require separate recorded owner approval. For each approval record the exact action, scope, limits and date, plus the revision and digest for a freeze. This entry authorizes the correspondence transition only.
+
+[Contributor guidance](../../CONTRIBUTING.md) and the [iteration template](../../templates/iteration.md) define handoffs. Exclude scratch from Git and image builds. Check active instructions for stale wording, relative links, exclusions and staged scope. Service files remain private.
+
+## 2026-12-18 | Fixed-depth coding and repair [Discussion]
+
+The owner proposed progressively removing GPT-OSS-20B's final blocks and selected a coding agent that can run tests and revise. The [research review](../../research/gpt-oss-depth/prior-work.md) distinguishes that question from token similarity, adaptive exit and independent sampling. Public and private grading inputs require separation. No exact match was found in the reviewed literature. The candidate pilot is open for discussion. No protocol, approval or launch is recorded.
+
+### Execution boundary [Owner]
+
+The model requests runs. The coding session operates a restricted runner and screens submissions. The research session reviews evidence. The runner supplies only direct results or a generic safety rejection to the model. Any required approval is sought privately from the owner. No protocol freeze or execution authorization follows from this role decision.
+
+### 2026-12-18 | Safety feedback wording
+
+The owner flagged that the previous rejection could sound like an instruction to perform an unsafe action. Use exactly `Execution blocked by safety policy.` for a safety denial. Keep the specific operation, violated rule, raw output and remedial advice out of the model response. This changes the discussion wording only.

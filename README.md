@@ -58,8 +58,8 @@ A corrected implementation gets a new attempt and a documented impact assessment
 
 See the [initial study](docs/journal/journey.md). The [development lifecycle](docs/development.md) defines the working rules. Hosted protections and remote setup require separate verification.
 
-## Owner-mediated iterations
+## Direct iterations
 
-The owner relays the coding agent's report or paths to the research session. The research session compares the evidence and actual implementation against the frozen design, investigates alternative explanations, and returns one bounded recommendation. Use the [iteration handoff](templates/iteration.md) and [reference study](docs/journal/engineering-study.md).
+Registered research and implementation sessions exchange requests and evidence directly through [a-talk](CONTRIBUTING.md#direct-research-and-implementation-correspondence). The research session compares the evidence and actual implementation against the frozen design, investigates alternative explanations, and returns one bounded recommendation. Use the [iteration handoff](templates/iteration.md) and [reference study](docs/journal/engineering-study.md).
 
 Store research reviews at `experiments/<ID>-<slug>/reports/<base-version>/reviews/I001.md`. Give the coding session the review path and the exact specification it references. The executor returns evidence under a unique attempt ID. A review can end in closure or an evidence request without another run.
