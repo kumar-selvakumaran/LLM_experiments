@@ -11,9 +11,11 @@ from .. import config  # noqa: F401  (environment first)
 from inspect_ai import Task, eval as inspect_eval
 from inspect_ai.agent import AgentState, agent, agent_bridge
 from inspect_ai.dataset import Sample
+from inspect_ai.event import ModelEvent
 from inspect_ai.log import read_eval_log, transcript
 from inspect_ai.model import ContentText, get_model
 from inspect_ai.scorer import Score, scorer
+from inspect_ai.tool import ToolCall
 
 from llmexp_benchmarks import scorer as bs
 from llmexp_harness import runner
@@ -44,6 +46,79 @@ class GuardViolation(RuntimeError):
     pass
 
 
+class RawBoundaryError(RuntimeError):
+    """The provider's raw tool calls cannot be matched unambiguously to the parsed ones (raw None: count unknown)."""
+
+    def __init__(self, reason: str, raw: list | None = None):
+        super().__init__(reason)
+        self.reason, self.raw = reason, raw
+
+
+def _unique_keys(pairs):
+    if len({k for k, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate key")
+    return dict(pairs)
+
+
+def _no_constant(name):
+    raise ValueError(f"non-finite constant {name}")
+
+
+def strict_code_args(text) -> dict | None:
+    """I008 A05-R2: the arguments as a strict RFC 8259 JSON object whose only key is "code", holding a string; None
+    for anything else (duplicate keys, NaN/Infinity, trailing bytes, YAML, other keys or types)."""
+    try:
+        v = json.loads(text, object_pairs_hook=_unique_keys, parse_constant=_no_constant)
+    except (TypeError, ValueError, RecursionError):
+        return None
+    return v if isinstance(v, dict) and list(v) == ["code"] and isinstance(v["code"], str) else None
+
+
+def raw_boundary(event, candidate: list, seen: set) -> tuple[list, list]:
+    """I008 A05-R1/R2: validate one response's tool calls against the provider's raw response in the fresh, completed
+    Inspect model event (Inspect's parser recovers YAML and stray quotes and drops non-function calls). Returns the
+    calls to hand to the agent in raw emitted order, plus a per-call record of raw type, name and arguments and the
+    adapter representation. Valid calls stay exactly as parsed; invalid ones get empty arguments (never corrected
+    code) and are charged as invalid by the controller. Raises RawBoundaryError when the mapping is ambiguous."""
+    if (not isinstance(event, ModelEvent) or event.uuid in seen or event.pending is not None or event.call is None
+            or not isinstance(event.call.response, dict)):
+        raise RawBoundaryError("no fresh completed model event")
+    seen.add(event.uuid)
+    choices = event.call.response.get("choices")
+    if not isinstance(choices, list) or len(choices) != 1 or len(event.output.choices) != 1:
+        raise RawBoundaryError("not exactly one generation")
+    msg = choices[0].get("message") or {}
+    raw = [dict(r) if isinstance(r, dict) else {} for r in msg.get("tool_calls") or []]
+    ids = [r.get("id") for r in raw]
+    if msg.get("function_call"):
+        raise RawBoundaryError("legacy function_call outside tool_calls", raw)
+    if not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids):
+        raise RawBoundaryError("missing or duplicate raw tool call id", raw)
+    parsed = [(c.id, c.function, c.arguments) for c in candidate]
+    fn = [r for r in raw if r.get("type") == "function"]
+    if ([(r["id"], (r.get("function") or {}).get("name")) for r in fn] != [p[:2] for p in parsed]
+            or [(c.id, c.function, c.arguments) for c in event.output.message.tool_calls or []] != parsed):
+        raise RawBoundaryError("raw and parsed tool calls differ in id, name or order", raw)
+    by_id = {c.id: c for c in candidate}
+    calls, record = [], []
+    for r in raw:
+        t = r.get("type")
+        body = r.get(t) if isinstance(r.get(t), dict) else {}
+        name, args = body.get("name"), body.get("arguments" if t == "function" else "input")
+        if t != "function":
+            rep = "unsupported_type"
+        elif (v := strict_code_args(args)) is None:
+            rep = "invalid_arguments"
+        elif by_id[r["id"]].arguments != v:
+            raise RawBoundaryError("parsed arguments differ from the raw JSON", raw)
+        else:
+            rep = "unchanged"
+        calls.append(by_id[r["id"]] if rep == "unchanged" else
+                     ToolCall(id=r["id"], function=name if isinstance(name, str) and name else str(t), arguments={}))
+        record.append({"id": r["id"], "type": t, "name": name, "raw_arguments": args, "representation": rep})
+    return calls, record
+
+
 @dataclass
 class EpisodeSpec:
     episode_id: str
@@ -66,12 +141,14 @@ class EpisodeRun:
         self.ctl = Controller(TOOL_NAME, self.respond, spec.limits, log=self._ctl_log)
         self.infra_error = None
         self.submissions = []
+        self.seen_events, self.raw_record = set(), None
 
     def _ctl_log(self, ev):
         if ev.get("event") == "model_response":
             self.log.add("model_call", call_index=ev["call_index"], usage={"input_tokens": ev["input_tokens"],
                          "output_tokens": ev["output_tokens"]}, generated_total=ev["generated_total"],
-                         max_tokens=self.ctl.next_cap, tool_calls=ev["tool_calls"])
+                         max_tokens=self.ctl.next_cap, tool_calls=ev["tool_calls"], raw_tool_calls=self.raw_record)
+            self.raw_record = None
 
     async def guard(self, model, messages, tools, tool_choice, cfg):
         problems = []
@@ -98,6 +175,27 @@ class EpisodeRun:
             self.log.add("guard_violation", problems=problems)
             raise GuardViolation("; ".join(problems))
         return None
+
+    def newest_model_event(self):
+        return next((e for e in reversed(transcript().events) if isinstance(e, ModelEvent)), None)
+
+    async def strict_calls(self, model, output, generate_input):
+        """Inspect response_filter (I008): runs after each generation, before the agent sees the calls."""
+        ev = self.newest_model_event()
+        try:
+            calls, self.raw_record = raw_boundary(ev, list(output.message.tool_calls or []), self.seen_events)
+        except RawBoundaryError as e:  # fail closed: charge every raw attempt in emitted order, execute none, stop
+            self.log.add("raw_boundary_failure", reason=e.reason, inspect_model_event=getattr(ev, "uuid", None),
+                         raw_tool_calls=e.raw, accounting="unknown" if e.raw is None else "charged")
+            for r in e.raw or []:
+                body = r.get(r.get("type")) if isinstance(r.get(r.get("type")), dict) else {}
+                self.ctl.handle_call({"id": r.get("id"), "name": body.get("name"), "args": {}}, ambiguous=e.reason)
+            raise
+        if all(c is d for c, d in zip(calls, output.message.tool_calls or [])) and len(calls) == len(output.message.tool_calls or []):
+            return None
+        out = output.model_copy(deep=True)
+        out.choices[0].message.tool_calls = calls
+        return out
 
     def respond(self, kind: str, payload, used: int, tc: dict) -> str:
         sp = self.spec
@@ -146,7 +244,8 @@ class EpisodeRun:
 def e002_agent(run: EpisodeRun):
     async def execute(state: AgentState) -> AgentState:
         try:
-            async with agent_bridge(state, filter=run.guard, forward_generation_config=True) as bridge:
+            async with agent_bridge(state, filter=run.guard, forward_generation_config=True,
+                                    response_filter=run.strict_calls) as bridge:
                 graph = build_agent(run.ctl, TOOL_DESCRIPTION, SYSTEM)
                 await graph.ainvoke({"messages": [{"role": "user", "content": run.spec.user}]},
                                     config={"recursion_limit": 10_000})

@@ -39,8 +39,8 @@ class Rig:
         self.script, self.log, self.executed, self.delay = [], [], [], delay
         self.ctl = ag.Controller(TOOL, self.respond)
         transport = httpx.MockTransport(lambda req: httpx.Response(200, json=self.script.pop(0)))
-        monkeypatch.setattr(ag, "OrderedChatOpenAI", functools.partial(
-            ag.OrderedChatOpenAI, http_async_client=httpx.AsyncClient(transport=transport)))
+        monkeypatch.setattr(ag, "ChatOpenAI", functools.partial(
+            ag.ChatOpenAI, http_async_client=httpx.AsyncClient(transport=transport)))
         self.graph = ag.build_agent(self.ctl, "Submit code.", "System.", base_url="http://127.0.0.1:9/v1")
 
     def respond(self, kind, payload, used, tc):
@@ -128,18 +128,15 @@ def test_forced_switch_stress_no_duplicate_reorder_or_overshoot(monkeypatch, swi
     assert bad == {"duplicate": 0, "reorder": 0, "overshoot": 0, "counters": 0, "executed": 0}
 
 
-def test_mixed_valid_and_malformed_keep_provider_order(monkeypatch):
-    """A05-D1/M2: LangChain splits a response's valid and unparseable tool calls into two lists; OrderedChatOpenAI
-    keeps the raw provider list, so a valid, malformed, valid response is charged and answered in that order: the
-    valid calls execute, the malformed one is an invalid submission and never executes."""
+def test_unparsed_calls_bypassing_raw_validation_fail_closed(monkeypatch):
+    """I008 A05-R1/R3: on the real path Inspect's response filter validates raw calls and the bridge hands the agent
+    JSON arguments only (mixed valid/invalid order is tested there, test_a05_raw_boundary). Should unparsed calls
+    ever reach the agent (LangChain splits them from the valid ones, losing the order), the episode stops before any
+    call is charged or executed and no further model call is made."""
     rig = Rig(monkeypatch)
-    raw = [raw_call("a"), raw_call("b", "{not json"), raw_call("c")]
-    out = rig.episode(0, completion(raw))
-    assert [(x[0], x[1], x[2]) for x in rig.log] == [("a", "submit", 1), ("b", "invalid", 2), ("c", "submit", 3)]
-    assert rig.log[1][3] == "malformed arguments" and rig.executed == ["a", "c"]
-    ai = next(m for m in out["messages"] if isinstance(m, AIMessage) and m.tool_calls)
-    assert [c["id"] for c in ai.tool_calls] == ["a", "b", "c"] and ai.tool_calls[1]["args"] == {"__unparseable__": "{not json"}
-    assert ai.response_metadata[ag.RAW_TOOL_CALLS] == raw
+    with pytest.raises(RuntimeError, match="bypassed raw validation"):
+        rig.episode(0, completion([raw_call("a"), raw_call("b", "{not json"), raw_call("c")]))
+    assert rig.log == [] and rig.executed == [] and rig.ctl.used == 0 and len(rig.script) == 1
 
 
 def test_duplicate_and_missing_call_ids_fail_safe(monkeypatch):
