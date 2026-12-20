@@ -62,9 +62,9 @@ class ScriptedEndpoint:
                 self.unexpected.append({"index": idx, "model": body.get("model"), "request": body})
                 return 400, {"error": {"message": "unexpected request"}}
             step = self.steps[idx]
-            calls = [{"id": f"call_{self.fixture_id}_{idx:03d}_{j}", "type": "function",
-                      "function": {"name": c["name"], "arguments": c["arguments"]}}
-                     for j, c in enumerate(step.get("tool_calls", []))]
+            calls = [c["raw"] if "raw" in c else {"id": f"call_{self.fixture_id}_{idx:03d}_{j}", "type": "function",
+                                                 "function": {"name": c["name"], "arguments": c["arguments"]}}
+                     for j, c in enumerate(step.get("tool_calls", []))]  # "raw": a provider tool call sent verbatim
             msg = {"role": "assistant", "content": step.get("content")}
             if calls:
                 msg["tool_calls"] = calls
