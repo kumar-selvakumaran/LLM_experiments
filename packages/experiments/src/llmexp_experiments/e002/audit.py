@@ -136,8 +136,8 @@ def reconcile_errors(events: list, eval_path: Path) -> list:
         cap = min(lim.per_call_max, lim.generated_tokens - gen, lim.context_max - ctx)
         if c["max_tokens"] != cap or c["request"].get("max_tokens") != cap:
             errs.append(f"{c['id']}: max_tokens {c['max_tokens']} != cap {cap}")
-        if c["request"].get("parallel_tool_calls") is not False:
-            errs.append(f"{c['id']}: parallel_tool_calls not False")
+        if "parallel_tool_calls" in c["request"]:
+            errs.append(f"{c['id']}: parallel_tool_calls present (I006 A05-M4: omitted)")
         gen += c["usage"]["output_tokens"]
         ctx = c["usage"]["input_tokens"] + c["usage"]["output_tokens"]
         if c["generated_total"] != gen:
@@ -444,8 +444,9 @@ def run(attempt: str, log=print) -> int:
                                      capture_output=True, text=True, encoding="utf-8").stdout
             inc[k] = {"digest_matches": hashlib.sha256(blob).hexdigest() == v["sha256"],
                       "approval_recorded": f"## {v['approval']} approved" in journey, "pinned_in_code": viewer.INCREMENTS.get(k) == v}
-        rep.add("AU22", "viewer increments I001/I002: exact revision digests and owner approval records verified in git",
-                all(all(x.values()) for x in inc.values()) and set(inc) == {"I001", "I002"}, "all true", inc)
+        rep.add("AU22", "viewer increments (I001, I002 and every later pinned increment): exact revision digests and owner "
+                "approval records verified in git", all(all(x.values()) for x in inc.values())
+                and set(inc) == set(viewer.INCREMENTS) and {"I001", "I002"} <= set(inc), "all true", inc)
         # tamper tests
         tam = {}
         with tempfile.TemporaryDirectory(dir=config.SCRATCH) as tmp:
@@ -488,7 +489,7 @@ def run(attempt: str, log=print) -> int:
         res, used_s = evd.resources(), evd.cumulative_verification_s() + (time.monotonic() - t0)
         caps_ok = (res["download_upper_bytes"] <= config.CAPS["download_bytes"] and res["incremental_disk_bytes"] <= config.CAPS["disk_bytes"]
                    and used_s <= config.CAPS["verification_s"])
-        rep.add("AU19", "Stage A caps: downloads <= 2 GiB, incremental disk <= 10 GiB, verification <= 120 min, USD 0", caps_ok,
+        rep.add("AU19", "Stage A caps: downloads <= 2 GiB, incremental disk <= 10 GiB, verification <= 180 min (I006), USD 0", caps_ok,
                 config.CAPS, {"download_upper_bytes": res["download_upper_bytes"], "incremental_disk_bytes": res["incremental_disk_bytes"],
                               "verification_s": round(used_s, 1), "usd": 0})
         passed = all(c["status"] == "pass" for c in rep.checks)

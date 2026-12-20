@@ -1,28 +1,26 @@
 """Self-contained local replay viewer (built from saved evidence) and a read-only loopback server."""
 import base64
+import difflib
 import hashlib
+import html
 import http.server
 import ipaddress
 import json
+import math
 import signal
 import socket
 import subprocess
 import threading
 from pathlib import Path
 
-from pygments import highlight
-from pygments.formatters import HtmlFormatter
+import numpy as np
 from pygments.lexers import PythonLexer
+from pygments.token import Token
+from scipy.optimize import linear_sum_assignment
 
 from . import evidence as evd
 
 ASSETS = Path(__file__).parent / "viewer_assets"
-
-
-def code_html(code: str | None) -> str | None:
-    if code is None:
-        return None
-    return highlight(code, PythonLexer(), HtmlFormatter(nowrap=True, noclasses=True, style="default"))
 
 
 def safe_json(obj) -> str:
@@ -35,14 +33,15 @@ def safe_json(obj) -> str:
 def build_html(data: dict) -> str:
     js = (ASSETS / "viewer.js").read_text(encoding="utf-8")
     css = (ASSETS / "viewer.css").read_text(encoding="utf-8")
+    body = (ASSETS / "viewer.html").read_text(encoding="utf-8")
     js_hash = base64.b64encode(hashlib.sha256(js.encode("utf-8")).digest()).decode()
     csp = (f"default-src 'none'; script-src 'sha256-{js_hash}'; style-src 'unsafe-inline'; img-src data:; "
            "connect-src 'none'; font-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'")
     return ("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
             f"<meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-            "<title>E002 Stage A replay (scripted fixtures)</title>"
-            f"<style>{css}</style></head><body>"
+            "<title>E002 replay</title>"
+            f"<style>{css}</style></head><body>{body}"
             f"<script type=\"application/json\" id=\"data\">{safe_json(data)}</script>"
             f"<script>{js}</script></body></html>\n")
 
@@ -152,12 +151,9 @@ def serve(attempt: str, host: str, port: int) -> int:
 
 
 # ---------- data built only from saved evidence ----------
-BANNER = "Scripted fixtures: trusted operator scripts, not model output. No model-quality claim."
-FIELD_TEXT = "F = u^2 + v^2 + a u^3 + b v^3 + c u^4 + d v^4 + e u^2 v^2 + p u^6 + q v^6 - 1, (u, v) = diag(1/sx, 1/sy) R(-theta) (x, y)"
 
 
 def contour_polyline(rec: dict | None, per_quadrant: int = 512) -> list:
-    import math
     from fractions import Fraction
     from llmexp_benchmarks.contour import Coeffs, Field, _rot, _unit, ray_root_float
     if rec is None:
@@ -172,29 +168,21 @@ def contour_polyline(rec: dict | None, per_quadrant: int = 512) -> list:
     return [pts]
 
 
-def certificate_rows(rec: dict | None, labels: dict) -> list:
-    if rec is None:
-        return [["field", "F = x^2 + y^2 - 1 (test-only circle)"], ["N", "2"], ["r", "1/5"], ["eps", "1/500"],
-                ["fixture", labels.get("fixture", "")]]
-    co = rec["coefficients"]
-    coef = ", ".join(f"{k}={co[k][0]}/{co[k][1]}" for k in ("a", "b", "c", "d", "e", "p", "q", "sx", "sy", "t")) + f", k={co['k']}"
-    return [["curve", rec["id"]], ["degree / ordinal / trial", f"{rec['degree']} / {rec['ordinal']} / {rec['trial']}"],
-            ["generator seed", rec["seed"]], ["field", FIELD_TEXT], ["exact coefficients", coef],
-            ["theta", "theta0 + k pi/2 with cos theta0 = (1-t^2)/(1+t^2), sin theta0 = 2t/(1+t^2)"],
-            ["r / eps", f"{rec['radius'][0]}/{rec['radius'][1]} / {rec['eps'][0]}/{rec['eps'][1]}"],
-            ["certified N (= ceil(0.95 Ub))", str(rec["N"])], ["K (= ceil(0.70 N))", str(rec["K"])],
-            ["Lb (certified witness packing)", str(rec["Lb"])], ["Ub (= floor(length upper / r))", str(rec["Ub"])],
-            ["length upper bound", f"{rec['length_upper_decimal']} (level {rec['length_level']})"],
-            ["rejected trials", str(len(rec["rejected_trials"]))], ["manifest record digest", rec["digest"]],
-            ["fixture", labels.get("fixture", "")]]
-
-
 INCREMENTS = {"I001": {"revision": "329344ccd2c862bddf8da2402dc3746096f79370",
                         "sha256": "08d05ccf278ac3b07e41b9bfa84764e3fc57b6184a71fb4aa8e3a3afd01b5812",
                         "approval": "E002-I001-A06", "approval_commit": "52bb255d5d9fb6081b3fe448eae46349f38bbf43"},
               "I002": {"revision": "cce6598c92d467d819eaad147474255c5e01bd4f",
                         "sha256": "5d80ed11e79d3d33407e3290664cb69211317b2de97d6e6901beac8f8ca97950",
-                        "approval": "E002-I002-A06", "approval_commit": "08d46f488916f104dc168b6f4a31f70cfb514880"}}
+                        "approval": "E002-I002-A06", "approval_commit": "08d46f488916f104dc168b6f4a31f70cfb514880"},
+              "I004": {"revision": "1abfb9de62e24cc1b2ae4dccb4172e59e11cb448",
+                        "sha256": "9bb2e9799f1b88c660b949595bc2f8d7d2017c7ab1ec9d8845cb853286e6231c",
+                        "approval": "E002-I004-A06", "approval_commit": "2c1b78bafe3619468a21ffa390d4b32e17a696a4"},
+              "I005": {"revision": "4bc2121a6bcccde0eb1662572501f5ea272785f1",
+                        "sha256": "40a4eadba79d286e5e2f16d377f1ecc01b81f97dfcc20f63363b4879a3893367",
+                        "approval": "E002-I005-A05", "approval_commit": "2c1b78bafe3619468a21ffa390d4b32e17a696a4"},
+              "I006": {"revision": "4e02ef38ea88d3ac9a1f93c95fb405da17bc84ed",
+                        "sha256": "2dbe583ce86ba060fcdc7ae1c67dd4bd2f14826d6708af914d737ef9d26c9350",
+                        "approval": "E002-I006-A05-A08", "approval_commit": "f71a2e8ee727ddd074717514be08c1b85ad32bfe"}}
 INCREMENT_PATH = "experiments/E002-contour-depth/reports/v001/reviews/{}.md"
 
 
@@ -210,7 +198,6 @@ def _episodes(d: Path):
 
 def overlay_for(events: list, geom, r2, eps) -> dict:
     """Viewer-only private projection and exclusion diagnostics for every evaluable finite point."""
-    import math
     from fractions import Fraction
     from llmexp_benchmarks import scorer as bs
     cache, out = {}, {}
@@ -267,60 +254,140 @@ def build_overlay(d: Path, log=print) -> dict:
     return {"meta": meta, "episodes": episodes}
 
 
-def episode_view(events: list, rec: dict | None, labels: dict, kind: str, overlay: dict) -> dict:
-    from fractions import Fraction
-    from llmexp_benchmarks import scorer as bs
-    from .fixtures import witness_points
-    start = events[0]
-    eps = Fraction(start["eps"])
-    subs = [e for e in events if e["type"] == "submission"]
-    calls = [e for e in events if e["type"] == "model_call"]
-    attempts = []
-    for e in subs:
-        raw = None if e["code"] is not None else json.dumps({"tool": e["tool_name"], "arguments": e["raw_args"],
-                                                             "reason": e["invalid_reason"]}, indent=1)
-        attempts.append({"event_id": e["id"], "request_index": e["request_index"], "attempt": e["attempt"],
-                         "phase": e["phase"], "status": e["status"], "request_kind": e["request_kind"],
-                         "points": e["points"], "loss": e["objective"], "constraints": e["constraints"],
-                         "feedback": e["feedback"], "g": e["g"], "q": e["q"],
-                         "feasible": e["feasible"] if e["status"] == bs.EVALUATED else None, "used": e["used"],
-                         "remaining": e["remaining"], "overlay": overlay.get(e["id"]),
-                         "execution": (e.get("execution") or {}).get("status"),
-                         "code_html": code_html(e["code"]), "raw_args_text": raw})
-    by_call = {}
-    for e in subs:
-        by_call.setdefault(e["call_id"], []).append(e)
-    tr = []
-    if calls and calls[0].get("request"):
-        for m in calls[0]["request"]["messages"]:
-            tr.append({"kind": m["role"], "meta": f"{m['role']} message (first request, event {calls[0]['id']})",
-                       "text": m["content"] if isinstance(m["content"], str) else json.dumps(m["content"])})
-    for c in calls:
-        tr.append({"kind": "assistant", "meta": f"assistant, model call {c['call_index']}, event {c['id']}; scripted fixture text; "
-                   f"tokens in {c['usage']['input_tokens']} out {c['usage']['output_tokens']}, max_tokens {c['max_tokens']}",
-                   "text": c.get("content") if c.get("content") is not None else "(no text content)"})
-        if c.get("reasoning"):
-            tr.append({"kind": "reasoning", "meta": f"native reasoning field, model call {c['call_index']}", "text": c["reasoning"]})
-        for cid in c.get("tool_call_ids") or []:
-            for e in by_call.get(cid, []):
-                tr.append({"kind": "tool", "request_index": e["request_index"],
-                           "meta": f"tool call {e['tool_name']!s} id {cid}, request {e['request_index']}, event {e['id']}",
-                           "text": None if e["code"] is not None else json.dumps(e["raw_args"]), "code_html": code_html(e["code"])})
-                tr.append({"kind": "tool", "request_index": e["request_index"], "meta": f"tool response, event {e['id']}",
-                           "text": e["feedback"]})
-    stop = events[-1] if events[-1]["type"] == "stop" else {"reason": "missing"}
-    tr.append({"kind": "system", "meta": f"episode stop, event {stop.get('id')}", "text": f"stop reason: {stop['reason']}"})
-    if not any(c.get("reasoning") for c in calls):
-        tr.append({"kind": "system", "meta": "native reasoning", "text": "No native reasoning field was emitted (unobserved)."})
-    r = rec["radius"][0] / rec["radius"][1] if rec else float(Fraction(start["r2"])) ** 0.5
-    return {"id": start["episode_id"], "kind": kind, "n": start["n"], "r": r, "eps": float(eps), "stop": stop, "attempts": attempts,
-            "transcript": tr, "certificate": certificate_rows(rec, labels),
-            "geometry": {"contour": contour_polyline(rec), "witness": witness_points(rec, all_points=True) if rec else []}}
+def assign(a: list, b: list) -> list:
+    """Minimum total squared-distance matching (scipy linear_sum_assignment, rectangular allowed): for each point of
+    b, its partner index in a, or -1. Viewer-only display correspondence; the scorer never uses it."""
+    if not a or not b:
+        return [-1] * len(b)
+    with np.errstate(over="ignore"):  # huge finite coordinates overflow to inf; keep the matrix feasible
+        cost = np.nan_to_num(((np.asarray(b, float)[:, None, :] - np.asarray(a, float)[None, :, :]) ** 2).sum(axis=2),
+                             posinf=1e300)
+    res = [-1] * len(b)
+    for j, i in zip(*linear_sum_assignment(cost)):
+        res[int(j)] = int(i)
+    return res
+
+
+TOKEN_CLASSES = [(Token.Comment, "c"), (Token.Literal.String, "s"), (Token.Literal.Number, "n"), (Token.Keyword, "k"),
+                 (Token.Name.Builtin, "b"), (Token.Name.Function, "f"), (Token.Operator.Word, "k"), (Token.Operator, "o")]
+
+
+def code_lines(code: str) -> list:
+    """Per-line highlighted, HTML-escaped code (spans never cross lines; trailing blank lines dropped)."""
+    lines, cur = [], []
+    for tok, val in PythonLexer().get_tokens(code):
+        cls = next((c for t, c in TOKEN_CLASSES if tok in t), None)
+        for k, piece in enumerate(val.split("\n")):
+            if k:
+                lines.append("".join(cur))
+                cur = []
+            if piece:
+                e = html.escape(piece)
+                cur.append(f'<span class="t{cls}">{e}</span>' if cls else e)
+    if cur:
+        lines.append("".join(cur))
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return lines
+
+
+def diff_marks(prev: str | None, code: str) -> dict:
+    """Lines of `code` new or changed versus the previous submitted code, and positions where lines were removed."""
+    if prev is None:
+        return {"changed": [], "removed_before": [], "first": True}
+    a, b = prev.rstrip("\n").split("\n"), code.rstrip("\n").split("\n")
+    changed, removed = [], []
+    for tag, _, _, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag in ("replace", "insert"):
+            changed += list(range(j1, j2))
+        if tag == "delete":
+            removed.append(j1)
+    return {"changed": changed, "removed_before": removed, "first": False}
+
+
+STOP_WORDS = {"normal_stop": "Finished on its own", "no_submission": "Stopped without submitting",
+              "attempt_exhaustion": "Ran out of submissions", "generated_token_exhaustion": "Ran out of thinking budget",
+              "context_exhaustion": "Ran out of memory (context)", "infrastructure_failure": "Stopped by an infrastructure error"}
+NO_RESULT = {"invalid_submission": "Invalid tool call", "point_count": "Wrong number of points",
+             "objective_unevaluable": "Points could not be scored", "execution_failed": "Code crashed",
+             "safety_denied": "Blocked by safety policy", "budget_exhausted": "No submissions left"}
+
+
+def label(eid: str, kind: str) -> str:
+    parts = eid.split("-")
+    if kind == "demo" and len(parts) == 3:
+        return f"Demo · degree {parts[1][1:]} · curve {parts[2][1:]}"
+    return "Control · " + eid.split("-", 1)[-1].replace("-", " ")
+
+
+def episode_view(events: list, kind: str, contour: list, overlay: dict) -> dict:
+    """One step per model call (its reasoning, text and tool calls, each with outcome, feedback, code and point cloud),
+    plus a final step when the run ends without a tool call. Point coordinates are the submitted values, unrounded."""
+    clouds, match, steps = [], [], []
+    last_loss = best = prev_code = None
+    for e in events:
+        if e["type"] == "model_call":
+            steps.append({"text": e.get("content") or "", "reasoning": e.get("reasoning") or "", "calls": [], "end": None})
+        elif e["type"] == "submission":
+            if not steps:
+                steps.append({"text": "", "reasoning": "", "calls": [], "end": None})
+            st, loss = e["status"], e.get("objective")
+            c = {"feedback": e.get("feedback") or "", "cloud": None}
+            if st == "evaluated" and isinstance(loss, (int, float)) and math.isfinite(loss):
+                c["loss"] = loss
+            if e.get("phase") == "overflow":
+                c["outcome"], c["why"] = "none", NO_RESULT["budget_exhausted"]
+            elif st == "evaluated":
+                if not e.get("feasible"):
+                    rules = [w for w, m in (("outside the square", "Coordinate domain"), ("too close together", "Exclusion"))
+                             if any(m in x for x in (e.get("constraints") or []))]
+                    c["outcome"], c["why"] = "rule", "Broke a rule: " + " and ".join(rules or ["constraint"])
+                elif last_loss is None:
+                    c["outcome"], c["why"] = "first", "First scored result"
+                elif loss < last_loss * (1 - 1e-9):
+                    c["outcome"], c["why"] = "better", "Lower loss than the previous result"
+                elif loss > last_loss * (1 + 1e-9):
+                    c["outcome"], c["why"] = "worse", "Higher loss than the previous result"
+                else:
+                    c["outcome"], c["why"] = "same", "Same loss as the previous result"
+                if e.get("feasible") and loss is not None:
+                    c["best"] = best is None or loss < best * (1 - 1e-9)
+                    best = loss if c["best"] else best
+                    last_loss = loss
+            else:
+                c["outcome"], c["why"] = "none", NO_RESULT.get(st, st.replace("_", " "))
+            code = e.get("code")
+            if code is not None:
+                c["code"], c["diff"], prev_code = code_lines(code), diff_marks(prev_code, code), code
+            pts = e.get("points")
+            if pts and all(math.isfinite(float(x)) and math.isfinite(float(y)) for x, y in pts):
+                pp = [[float(x), float(y)] for x, y in pts]
+                flags = [0] * len(pp)
+                for rec in (overlay or {}).get(e["id"], {}).get("points", []):
+                    flags[rec["i"]] = (0 if rec["domain_ok"] else 1) | (2 if rec["violates_with"] else 0)
+                match.append(assign(clouds[-1]["p"], pp) if clouds else [-1] * len(pp))
+                clouds.append({"p": pp, "f": flags})
+                c["cloud"] = len(clouds) - 1
+            steps[-1]["calls"].append(c)
+        elif e["type"] == "stop":
+            reason = e.get("reason") or ""
+            if steps and not steps[-1]["calls"]:
+                steps[-1]["end"] = STOP_WORDS.get(reason, reason)
+            else:
+                steps.append({"text": "", "reasoning": "", "calls": [], "end": STOP_WORDS.get(reason, reason)})
+    cur = -1
+    for s in steps:
+        for c in s["calls"]:
+            if c["cloud"] is not None:
+                cur = c["cloud"]
+        s["cloud"] = cur
+    eid = events[0]["episode_id"]
+    return {"id": eid, "kind": kind, "label": label(eid, kind), "clouds": clouds, "match": match, "steps": steps,
+            "contour": [[[round(x, 4), round(y, 4)] for x, y in line] for line in contour]}
 
 
 def build_data(d: Path, overlay: dict) -> dict:
-    fixtures = json.loads((d / "private" / "fixtures.json").read_text(encoding="utf-8"))
-    eps_out = [episode_view(events, rec, fixtures[events[0]["episode_id"]]["labels"], kind,
-                            overlay["episodes"][events[0]["episode_id"]]["submissions"]) for _, events, kind, rec in _episodes(d)]
-    return {"title": f"E002 v001 Stage A replay {d.name}", "banner": BANNER, "episodes": eps_out,
-            "overlay_meta": {k: v for k, v in overlay["meta"].items() if k != "created_utc"}}
+    eps = [episode_view(events, kind, contour_polyline(rec), overlay["episodes"][events[0]["episode_id"]]["submissions"])
+           for _, events, kind, rec in _episodes(d)]
+    return {"title": f"E002 v001 Stage A replay {d.name}", "scripted": True,  # Stage A replays trusted scripted fixtures only
+            "episodes": eps, "overlay_meta": {k: v for k, v in overlay["meta"].items() if k != "created_utc"}}

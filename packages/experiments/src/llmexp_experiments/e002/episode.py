@@ -85,8 +85,8 @@ class EpisodeRun:
             if (tools[0].description != TOOL_DESCRIPTION or set(p.get("properties", {})) != {"code"}
                     or p["properties"]["code"].get("type") != "string" or p.get("required") != ["code"]):
                 problems.append("tool schema")
-        if cfg.parallel_tool_calls is not False:
-            problems.append("parallel_tool_calls not False")
+        if cfg.parallel_tool_calls is not None:
+            problems.append("parallel_tool_calls set (I006: omitted)")
         if cfg.max_tokens != self.ctl.next_cap:
             problems.append(f"max_tokens {cfg.max_tokens} != cap {self.ctl.next_cap}")
         for m in messages:
