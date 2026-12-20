@@ -208,3 +208,7 @@ Owner selected "Freeze v002 and authorize local Stage A (Recommended)" for exper
 ## E002-v002-A freeze effective [Research/Coding] | 2026-12-20
 
 Final coding review ANSWER 20261220T030807Z confirms bea49cfd4d509c6cebdf72d012c8d7f8246bf3e1, blob SHA-256 93317101781f22029c744d296577a6e6e7d35c2a6eff9e923baf2e5ed8449a35, all F1-F4/C1-C3/S1-S5 incorporated with no remaining blocker. Owner conditional approval recorded at 0923b5ed1c21d6372326598d7cd26db294812678 is now effective for exact local Stage A scope. Peer notes real vLLM error may use raised rather than converted overflow path; both are specified and real target verification remains B gate. Authorize implementation handoff and local verification, cumulative 240 min/2 GiB/10 GiB/$0, no cloud/weights/real model. Preserve v001, return exact v002 A001 evidence and owner walkthrough.
+
+## 2026-12-20 | E002 v002 future real-serving token defaults [Research]
+
+Verified pinned model generation_config.max_new_tokens=32768 and vLLM v0.30.0 auto behavior can impose server-wide quota. Record future B candidate resolution in [research](../../research/agentic-layer-ablation/2026-12-19.md#2026-12-20--e002-v002-real-serving-research-native-context-capacity-and-generation-defaults), preserve both EOS IDs and sampling while verifying actual absence of artificial quota. Recomputed ideal KV storage for 65536 context as 9.5 GiB, actual GPU fit still pending; no new authority. v002 local implementation proceeding.
