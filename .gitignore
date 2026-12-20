@@ -1,1 +1,30 @@
+# Private and generated material (E002 v001 section 8.3)
 scratch/
+outputs/
+data/
+assets/
+logs/
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+# Environments and caches
+.venv/
+packages/.venv/
+.cache/
+__pycache__/
+*.pyc
+.pytest_cache/
+.inspect/
+# Build and tool caches
+dist/
+build/
+*.egg-info/
+.ruff_cache/
+.mypy_cache/
+# More secrets
+*.p12
+*.pfx
+.netrc
+credentials*.json

@@ -1,0 +1,14 @@
+[project]
+name = "llmexp-harness"
+version = "0.1.0"
+description = "Generic restricted execution, model serving stub and Deep Agents adapter"
+requires-python = ">=3.11.5, <3.12"
+dependencies = [
+    "deepagents==0.7.53",
+    "langchain-openai==1.8.11",
+    "pydantic-monty==1.7.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

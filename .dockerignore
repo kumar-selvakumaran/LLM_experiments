@@ -1,1 +1,18 @@
+# Docker build contexts use packages/harness/src/llmexp_harness/worker only; exclude everything private anyway.
+.git
 scratch/
+outputs/
+data/
+assets/
+logs/
+.env
+.env.*
+*.pem
+*.key
+.venv/
+packages/.venv/
+.cache/
+__pycache__/
+*.pyc
+.pytest_cache/
+.inspect/
