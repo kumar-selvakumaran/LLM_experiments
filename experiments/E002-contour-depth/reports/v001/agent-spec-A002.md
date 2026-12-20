@@ -141,3 +141,7 @@ Schema (captured provider wrapper uses type=function and strict=true):
 ```
 
 This example has N=77, K=ceil(.7N)=54. Different certified curve counts substitute N/K only. Standard provider role and tool serialization will be checked with the real backend, no hidden model calls or added framework guidance.
+
+## 2026-12-20 | I008 focused candidate update after A002
+
+Implementation 2ca2ec1ae97b2c6209f775d67b879cfa7c4ab267, same lock and prompt/tool/worker. [Review I009](reviews/I009.md) records 42 real-path and 26 focused stress/unit passes, A002 preserved, full suite/audit pending. The actual next candidate replaces OrderedChatOpenAI with stock ChatOpenAI and uses native Inspect response_filter plus custom strict raw JSON/ID/order validation before bridge normalization. Invalid unique-ID arguments/types become invalid adapter calls with empty arguments and generic feedback; exact raw arguments saved privately. Valid requests and sequential after-model dispatch remain unchanged. Ambiguous mappings stop fail closed with known attempts charged and unknown accounting flagged. This resolves the specific A002 validation gap for tested cases. Real-template compatibility, raw-failure model usage accounting and other B checks remain unresolved. All other capability rows and exact prompt above apply to the candidate as specified, subject to full preflight.
