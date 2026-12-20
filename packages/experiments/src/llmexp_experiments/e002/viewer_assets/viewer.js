@@ -8,9 +8,11 @@
     first: '<circle cx="8" cy="8" r="4.2"/>', better: '<path class="fill" d="M8 3l5 8H3z"/>', worse: '<path class="fill" d="M8 13L3 5h10z"/>',
     same: '<path d="M3.5 6h9M3.5 10h9"/>', rule: '<path d="M8 2.5l6 10.5H2z"/><path d="M8 6.5v3.2M8 11.4v.4"/>',
     none: '<path d="M4 4l8 8M12 4l-8 8"/>', end: '<rect class="fill" x="4" y="4" width="8" height="8" rx="1"/>',
-    talk: '<circle class="fill" cx="4" cy="8" r="1.3"/><circle class="fill" cx="8" cy="8" r="1.3"/><circle class="fill" cx="12" cy="8" r="1.3"/>'
+    talk: '<circle class="fill" cx="4" cy="8" r="1.3"/><circle class="fill" cx="8" cy="8" r="1.3"/><circle class="fill" cx="12" cy="8" r="1.3"/>',
+    summary: '<rect x="3.5" y="2.5" width="9" height="11" rx="1"/><path d="M5.5 6h5M5.5 8.5h5M5.5 11h3"/>'
   };
-  const WORD = { first: "First result", better: "Better", worse: "Worse", same: "Same", rule: "Broke a rule", none: "No result", end: "Ended", talk: "Replied" };
+  const WORD = { first: "First result", better: "Better", worse: "Worse", same: "Same", rule: "Broke a rule", none: "No result", end: "Ended", talk: "Replied",
+    summary: "Framework summary" };
   const S = { ep: null, t: 1, playing: false, speed: 1, active: -2, code: false, layers: { curve: true, paths: true }, ghosts: { before: 3 },
     view: { cx: 0, cy: 0, z: 1 }, hover: -1, dirty: true, drag: null, last: 0 };
   let C = {};
@@ -30,16 +32,18 @@
     C = { pt: g("--pt"), old: g("--trail-old"), neu: g("--trail-new"), path: g("--path"), curve: g("--curve"), dom: g("--domain"),
       domFill: g("--domain-fill"), surf: g("--surface"), warn: g("--warn"), crit: g("--crit"), accent: g("--accent-ink"), ink2: g("--ink-2"),
       ink3: g("--ink-3"), line: g("--line"), line2: g("--line-2"), o: { better: g("--good"), worse: g("--serious"), same: g("--slate"),
-      first: g("--accent"), rule: g("--warn"), none: g("--crit"), end: g("--end"), talk: g("--slate") } };
+      first: g("--accent"), rule: g("--warn"), none: g("--crit"), end: g("--end"), talk: g("--slate"), summary: g("--summary") } };
     S.dirty = true;
   }
 
   // ---------- episode preparation ----------
   function stepOutcome(s) {
+    if (s.summary) return "summary";
     if (s.calls.length) return s.calls[s.calls.length - 1].outcome;
     return s.end ? "end" : "talk";
   }
   function action(s) {
+    if (s.summary) return s.summary.discarded ? "Summary reply discarded" : "Wrote a summary for the framework";
     if (!s.calls.length) return s.end || "Replied without using the tool";
     if (s.calls.length > 1) return `Made ${s.calls.length} tool calls in one reply`;
     return s.calls[0].code ? "Submitted code" : "Made a tool call that could not run";
@@ -262,6 +266,7 @@
       if (s.best) row.append(el("span", "best", "★ Best so far"));
       main.append(row, el("div", "action", action(s)));
       if (s.calls.length === 1) main.append(el("div", "why", s.calls[0].why));
+      else if (s.note) main.append(el("div", "why", s.note));
       head.append(main);
       if (s.newCloud) head.append(thumb(e, s.cloud, s.o));
       card.append(head);
@@ -271,7 +276,7 @@
         card.append(ul);
       }
       textBlocks(card, "think", "Thinking", s.reasoning, k);
-      textBlocks(card, "say", "Said", s.text, k);
+      textBlocks(card, "say", s.summary ? "Summary text" : "Said", s.text, k);
       const fb = s.calls.map((c) => c.feedback).filter(Boolean), foot = el("div", "foot");
       if (fb.length) {
         const d = el("details", "told"); d.append(el("summary", null, "What the agent was told"), el("pre", null, fb.join("\n\n")));
@@ -492,6 +497,10 @@
       chk("scripted_label_shown", !D.scripted || vis($("scripted")));
       const cards = D.episodes.map((e, i) => { load(i); render(); return items().length === e.steps.length && $("ticks").children.length === e.steps.length; });
       chk("one_card_per_agent_step", cards.every(Boolean), cards);
+      const sums = D.episodes.map((e, i) => [e, i]).filter(([e]) => e.steps.some((s) => s.summary)).map(([e, i]) => { load(i); render();
+        return e.steps.every((s, k) => !s.summary || (s.o === "summary" && !s.newCloud && !s.calls.length && items()[k].querySelector(".chip").textContent.trim() === WORD.summary
+          && (!s.text.trim() || !!items()[k].querySelector(".say")))); });
+      chk("framework_summary_steps_marked_without_points", sums.length > 0 && sums.every(Boolean), sums);
       load(d4); render();
       const chips = [...$("list").querySelectorAll(".chip")], words = Object.values(WORD);
       chk("outcome_chips_symbol_and_word", chips.length >= S.ep.steps.length && chips.every((c) => c.querySelector("svg") && words.includes(c.textContent.trim())));

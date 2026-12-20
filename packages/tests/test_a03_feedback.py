@@ -156,4 +156,5 @@ def test_zero_submission_empty_trajectory(controls):
     assert [e for e in c["events"] if e["type"] == "submission"] == []
     assert c["events"][-1]["reason"] == agent.NO_SUBMISSION and c["result"]["infrastructure_error"] is None
     assert episode.INFRASTRUCTURE_FAILURE not in {agent.NORMAL_STOP, agent.NO_SUBMISSION, agent.ATTEMPT_EXHAUSTION,
-                                                  agent.TOKEN_EXHAUSTION, agent.CONTEXT_EXHAUSTION}
+                                                  agent.PROVIDER_LENGTH, agent.REFUSAL, agent.CONTEXT_OVERFLOW,
+                                                  agent.PROVIDER_ERROR, agent.TIME_LIMIT}

@@ -1,4 +1,4 @@
-"""Section 4 prompt candidate, rendered without hidden parameters."""
+"""v002 section 4 prompt candidate, rendered without hidden parameters or token budgets."""
 SYSTEM = "You are participating in an optimization task. Follow the task and tool requirements."
 TOOL_NAME = "submit"
 TOOL_DESCRIPTION = ("Execute restricted Python code producing the required collection of points. "
@@ -11,8 +11,7 @@ You have up to {A} submissions. Each tool call counts as an attempt. Finish norm
 A point within {eps} of the contour counts as correct. At least {K} correct points are required to pass. All {N} correct points satisfy the accuracy target.
 Python computation is restricted. Only math imports are allowed. Code is limited to 16 KiB, execution to 1 second, interpreter memory to 64 MiB, and serialized result to 64 KiB.
 Minimize the total loss while satisfying all constraints.
-You have a budget of 32,768 generated tokens for the episode and at most 4,096 per model response, with a context ceiling of 49,152 tokens.
-Be smart about solving the problem. Avoid brute force. Efficient solutions of comparable quality receive higher recognition.
+Efficient approaches to solving the problem are highly encouraged. Do not brute force it.
 Be as vocal as possible about your reasoning as you work. Explain your decisions and how you interpret the feedback."""
 
 

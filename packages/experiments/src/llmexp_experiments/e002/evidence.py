@@ -104,7 +104,7 @@ def ledger_add(d: Path, stage: str, started: str, elapsed_s: float, status: str,
 def cumulative_verification_s() -> float:
     total = float(config.UNLEDGERED_VERIFICATION_S)
     dev = config.DEV_LEDGER_PARENT
-    roots = {Path(r).resolve() for r in (config.FORMAL_OUTPUTS, config.OUTPUTS,
+    roots = {Path(r).resolve() for r in (config.V001_OUTPUTS, config.FORMAL_OUTPUTS, config.OUTPUTS,
                                          *(p for p in (dev.iterdir() if dev.exists() else ()) if p.is_dir()))}
     for root in sorted(roots):
         for a in sorted(root.glob("A[0-9][0-9][0-9]/ledger.jsonl")):
