@@ -94,12 +94,13 @@ def manifest():
 @pytest.fixture(scope="session")
 def controls(docker_image, tmp_path_factory):
     """Synthetic circle controls C01-C05 run once through the real agent, endpoint, Inspect, worker and scorer,
-    one worker container per episode as in preview."""
+    one worker container per episode as in preview (same profile window and time limit per fixture)."""
     out = tmp_path_factory.mktemp("controls")
     runs = {}
     for cid, cf in fx.control_fixtures().items():
         spec = EpisodeSpec(cid, "control", bs.CircleGeometry(), fx.CIRCLE_N, fx.CIRCLE_R2, fx.CIRCLE_EPS,
-                           fx.circle_user(), cf["steps"], labels=cf["labels"])
+                           fx.circle_user(), cf["steps"], labels=cf["labels"],
+                           max_input_tokens=cf.get("max_input_tokens", config.CONTEXT_WINDOW), time_limit=cf.get("time_limit"))
         w = runner.Worker()
         try:
             r = run_episode(spec, out, w)

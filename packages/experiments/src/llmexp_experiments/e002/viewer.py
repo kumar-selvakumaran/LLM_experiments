@@ -306,8 +306,12 @@ def diff_marks(prev: str | None, code: str) -> dict:
 
 
 STOP_WORDS = {"normal_stop": "Finished on its own", "no_submission": "Stopped without submitting",
-              "attempt_exhaustion": "Ran out of submissions", "generated_token_exhaustion": "Ran out of thinking budget",
-              "context_exhaustion": "Ran out of memory (context)", "infrastructure_failure": "Stopped by an infrastructure error"}
+              "attempt_exhaustion": "Ran out of submissions", "context_overflow": "Stopped: input too long for the provider",
+              "provider_length": "Reply cut off at the provider's length limit", "refusal": "Stopped: the provider refused",
+              "provider_error": "Stopped by a provider error", "operator_time_limit": "Stopped by the operator time limit",
+              "infrastructure_failure": "Stopped by an infrastructure error"}
+SUMMARY_PATHS = {"continuation": "asked as a continuation of the task request (same tools)",
+                 "standalone": "asked with the framework's standalone summary prompt (no tools)"}
 NO_RESULT = {"invalid_submission": "Invalid tool call", "point_count": "Wrong number of points",
              "objective_unevaluable": "Points could not be scored", "execution_failed": "Code crashed",
              "safety_denied": "Blocked by safety policy", "budget_exhausted": "No submissions left"}
@@ -328,6 +332,16 @@ def episode_view(events: list, kind: str, contour: list, overlay: dict) -> dict:
     for e in events:
         if e["type"] == "model_call":
             steps.append({"text": e.get("content") or "", "reasoning": e.get("reasoning") or "", "calls": [], "end": None})
+        elif e["type"] == "summary_call":  # framework-initiated: never a submission, no score, no point cloud
+            how = SUMMARY_PATHS.get(e.get("shape"), "asked by the framework")
+            note = (f"Framework summary, {how}. The reply called a tool, so the framework discarded it; nothing ran or counted."
+                    if e.get("discarded") else f"Framework summary, {how}. Not a submission.")
+            steps.append({"text": e.get("content") or "", "reasoning": e.get("reasoning") or "", "calls": [], "end": None,
+                          "summary": {"discarded": bool(e.get("discarded"))}, "note": note})
+        elif e["type"] == "provider_error":  # provider text is kept out of the model's words
+            code = ((e.get("error") or {}).get("code") or e.get("kind") or "error")
+            steps.append({"text": "", "reasoning": "", "calls": [], "end": None,
+                          "note": f"The provider rejected the request ({code}); nothing was generated."})
         elif e["type"] == "submission":
             if not steps:
                 steps.append({"text": "", "reasoning": "", "calls": [], "end": None})
@@ -371,7 +385,7 @@ def episode_view(events: list, kind: str, contour: list, overlay: dict) -> dict:
             steps[-1]["calls"].append(c)
         elif e["type"] == "stop":
             reason = e.get("reason") or ""
-            if steps and not steps[-1]["calls"]:
+            if steps and not steps[-1]["calls"] and not steps[-1].get("summary"):
                 steps[-1]["end"] = STOP_WORDS.get(reason, reason)
             else:
                 steps.append({"text": "", "reasoning": "", "calls": [], "end": STOP_WORDS.get(reason, reason)})
@@ -389,5 +403,5 @@ def episode_view(events: list, kind: str, contour: list, overlay: dict) -> dict:
 def build_data(d: Path, overlay: dict) -> dict:
     eps = [episode_view(events, kind, contour_polyline(rec), overlay["episodes"][events[0]["episode_id"]]["submissions"])
            for _, events, kind, rec in _episodes(d)]
-    return {"title": f"E002 v001 Stage A replay {d.name}", "scripted": True,  # Stage A replays trusted scripted fixtures only
+    return {"title": f"E002 v002 Stage A replay {d.name}", "scripted": True,  # Stage A replays trusted scripted fixtures only
             "episodes": eps, "overlay_meta": {k: v for k, v in overlay["meta"].items() if k != "created_utc"}}

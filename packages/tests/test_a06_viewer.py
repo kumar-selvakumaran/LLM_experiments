@@ -228,3 +228,27 @@ def test_episode_view_follows_the_trajectory(controls):
         assert len(v["match"]) == len(v["clouds"]) and all(len(m) == len(c["p"]) for m, c in zip(v["match"], v["clouds"]))
         blob = json.dumps(v).lower()
         assert "seed" not in blob and "certificate" not in blob
+
+
+def test_episode_view_framework_summary_and_provider_steps(controls):
+    """v002 viewer: each native summary call is one "Framework summary" step with its exact text and how it was asked,
+    with no submission, score or new point cloud; the discarded reply says nothing ran or counted; the run still ends
+    on the task reply. A provider rejection is its own step without model text; the time stop ends the run typed."""
+    unit = [[[1.0, 0.0], [0.0, 1.0]]]
+    events = controls["C04-native-compaction"]["events"]
+    v = viewer.episode_view(events, "control", unit, viewer.overlay_for(events, bs.CircleGeometry(), fx.CIRCLE_R2, fx.CIRCLE_EPS))
+    sums = [e for e in events if e["type"] == "summary_call"]
+    ss = [s for s in v["steps"] if s.get("summary")]
+    assert [s["text"] for s in ss] == [e["content"] for e in sums] and all(not s["calls"] and not s["reasoning"] for s in ss)
+    assert [s["summary"]["discarded"] for s in ss] == [False, True, False]
+    assert "continuation" in ss[0]["note"] and "discarded" in ss[1]["note"] and "standalone" in ss[2]["note"]
+    for s in ss:
+        k = v["steps"].index(s)
+        assert s["cloud"] == v["steps"][k - 1]["cloud"] and s["end"] is None
+    assert v["steps"][-1]["end"] == viewer.STOP_WORDS["normal_stop"] and len(v["clouds"]) == 22
+    for cid, reason in (("C05-context-overflow", "context_overflow"), ("C05-time-limit", "operator_time_limit")):
+        ev = controls[cid]["events"]
+        vv = viewer.episode_view(ev, "control", unit, viewer.overlay_for(ev, bs.CircleGeometry(), fx.CIRCLE_R2, fx.CIRCLE_EPS))
+        assert vv["steps"][-1]["end"] == viewer.STOP_WORDS[reason] and vv["steps"][-1]["text"] == ""
+    last = viewer.episode_view(controls["C05-context-overflow"]["events"], "control", unit, {})["steps"][-1]
+    assert "context_length_exceeded" in last["note"] and not last["calls"]

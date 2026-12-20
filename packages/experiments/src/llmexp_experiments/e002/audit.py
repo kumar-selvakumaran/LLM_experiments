@@ -18,12 +18,13 @@ from llmexp_benchmarks import manifest as mf
 from llmexp_benchmarks import scorer as bs
 from llmexp_benchmarks.contour import R, Coeffs, Field, _rot, _unit, ceil_frac, certified_root, certify, draw, seed_for
 from llmexp_benchmarks.scorer import PROJECTION_TOL
-from llmexp_harness.agent import Limits
+from llmexp_harness import agent as ag
 
 from . import comparators as cmp
 from . import evidence as evd
 from . import fixtures as fx
 from . import viewer
+from .episode import GENERATIONS, TERMINAL
 from .preview import COMPARATOR_SEED
 from .prompt import SYSTEM, user_message
 
@@ -111,44 +112,84 @@ def reconcile_errors(events: list, eval_path: Path) -> list:
     if sample is None or str(sample.id) != events[0]["episode_id"]:
         return ["Inspect sample missing or id mismatch"]
     mevs = [e for e in sample.events if type(e).__name__ == "ModelEvent"]
-    calls = [e for e in events if e["type"] == "model_call"]
-    if len(mevs) != len(calls):
-        errs.append(f"model events {len(mevs)} != model calls {len(calls)}")
-    lim = Limits(**events[0]["limits"])
-    gen = ctx = 0
+    gens = [e for e in events if e["type"] in GENERATIONS]
+    calls = [e for e in gens if e["type"] == "model_call"]
+    stop = events[-1]
+    una = stop.get("unanswered_request", 0)
+    if len(mevs) not in (len(gens), len(gens) + una):
+        errs.append(f"model events {len(mevs)} != generations {len(gens)} (+{una} unanswered)")
     subs = [e for e in events if e["type"] == "submission"]
     call_order, answered = [], []
-    for c in calls:  # what the model actually received: every tool message equals the recorded feedback, in order
+    for c in calls:  # what the model received: tool messages equal the recorded feedback, in order (a suffix after compaction)
         sent = [(m.get("tool_call_id"), _text(m.get("content"))) for m in c["request"]["messages"] if m["role"] == "tool"]
-        if sent != answered:
+        if sent != answered and not (compacted(c["request"]["messages"]) and sent == answered[len(answered) - len(sent):]):
             errs.append(f"{c['id']}: tool messages on the wire differ from recorded call IDs/feedback")
         ids = set(c["tool_call_ids"])
         answered += [(e["call_id"], e["feedback"]) for e in subs if e["call_id"] in ids]
-    for c, m in zip(calls, mevs):
-        if c["inspect_model_event"] != m.uuid:
-            errs.append(f"{c['id']}: Inspect event uuid mismatch")
-        req = m.call.request if m.call else {}
-        if req.get("messages") != c["request"]["messages"] or req.get("tools") != c["request"].get("tools"):
-            errs.append(f"{c['id']}: Inspect API request differs from endpoint record")
-        u = m.output.usage
-        if (u.input_tokens, u.output_tokens) != (c["usage"]["input_tokens"], c["usage"]["output_tokens"]):
-            errs.append(f"{c['id']}: usage differs")
-        cap = min(lim.per_call_max, lim.generated_tokens - gen, lim.context_max - ctx)
-        if c["max_tokens"] != cap or c["request"].get("max_tokens") != cap:
-            errs.append(f"{c['id']}: max_tokens {c['max_tokens']} != cap {cap}")
-        if "parallel_tool_calls" in c["request"]:
-            errs.append(f"{c['id']}: parallel_tool_calls present (I006 A05-M4: omitted)")
-        gen += c["usage"]["output_tokens"]
-        ctx = c["usage"]["input_tokens"] + c["usage"]["output_tokens"]
-        if c["generated_total"] != gen:
-            errs.append(f"{c['id']}: generated_total mismatch")
         call_order += c["tool_call_ids"]
+    usage = {r: {"calls": 0, "input_tokens": 0, "output_tokens": 0, "missing_usage": 0} for r in (ag.TASK, ag.SUMMARY)}
+    for g, m in zip(gens, mevs):
+        if not (g["inspect_model_event"] == g["inspect_model_event_order"] == m.uuid):
+            errs.append(f"{g['id']}: Inspect event uuid mismatch")
+        req = (m.call.request if m.call else {}) or {}
+        if g["request"] is None or req.get("messages") != g["request"]["messages"] or req.get("tools") != g["request"].get("tools"):
+            errs.append(f"{g['id']}: Inspect API request differs from endpoint record")
+        u = m.output.usage
+        if (None if u is None else {"input_tokens": u.input_tokens, "output_tokens": u.output_tokens}) != g["usage"] \
+                or g["usage_missing"] != (u is None):
+            errs.append(f"{g['id']}: usage differs from the Inspect event")
+        if g["request"] and ("max_tokens" in g["request"] or "parallel_tool_calls" in g["request"]):
+            errs.append(f"{g['id']}: max_tokens or parallel_tool_calls present (v002: no quota; I006: omitted)")
+        if g.get("role") in usage:
+            r = usage[g["role"]]
+            r["calls"] += 1
+            for k in ("input_tokens", "output_tokens"):
+                r[k] += (g["usage"] or {}).get(k, 0)
+            r["missing_usage"] += g["usage"] is None
+        if g["type"] == "summary_call" and set(g["tool_call_ids"]) & {e["call_id"] for e in subs}:
+            errs.append(f"{g['id']}: a summary-time tool call was charged or executed")
     if call_order != [e["call_id"] for e in subs]:
         errs.append("tool call IDs do not match submissions one-to-one in order")
-    stop = events[-1]
-    if stop["generated"] != gen or stop["model_calls"] != len(calls):
-        errs.append("stop counters mismatch")
+    if stop["model_calls"] != len(calls) or stop["summary_calls"] != sum(g["type"] == "summary_call" for g in gens) \
+            or stop["usage"] != usage:
+        errs.append("stop counters or usage totals mismatch")
     return errs
+
+
+def compacted(messages: list) -> bool:
+    return len(messages) > 1 and messages[1].get("role") == "user" and _text(messages[1].get("content")).startswith(ag.SUMMARY_FALLBACK_PREFIX)
+
+
+def context_transition_errors(events: list) -> tuple[list, int]:
+    """v002 8.1: between task requests the wire history only grows, except at a native compaction, where the request is
+    the same system message, the fallback text with the latest accepted summary, then a kept tail: a suffix of the
+    previous request followed by the newer assistant and tool messages. Returns errors and the compaction count."""
+    errs, n = [], 0
+    calls = [e for e in events if e["type"] == "model_call"]
+    for prev, cur in zip(calls, calls[1:]):
+        p, c = prev["request"]["messages"], cur["request"]["messages"]
+        if c[: len(p)] == p:
+            extra = [m["role"] for m in c[len(p):]]
+            if not extra or extra[0] != "assistant" or any(r != "tool" for r in extra[1:]):
+                errs.append(f"{cur['id']}: unexpected appended roles {extra}")
+            continue
+        n += 1
+        acc = [e for e in events if e["type"] == "summary_call" and prev["seq"] < e["seq"] < cur["seq"]
+               and not e["discarded"] and (e.get("content") or "").strip()]
+        if c[0] != p[0] or not compacted(c) or not acc or _text(c[1]["content"]) != ag.SUMMARY_FALLBACK_PREFIX + acc[-1]["content"].strip():
+            errs.append(f"{cur['id']}: history changed without a native summary of the latest accepted reply")
+            continue
+        tail = c[2:]
+        j = max((j for j in range(len(tail) + 1) if j <= len(p) - 1 and tail[:j] == p[len(p) - j:]), default=0)
+        rest = [m["role"] for m in tail[j:]]
+        if not rest or rest[0] != "assistant" or any(r != "tool" for r in rest[1:]) or len(p) - j <= 1:
+            errs.append(f"{cur['id']}: kept tail is not the latest messages unchanged")
+    pointer = [e["id"] for e in events if e.get("request") and (  # the summary prompt's own media paragraph is native text
+        (e["type"] == "model_call" and "conversation_history" in json.dumps(e["request"]))
+        or "has been saved to" in json.dumps(e["request"]))]
+    if pointer:
+        errs.append(f"history file pointer present in {pointer}")
+    return errs, n
 
 
 def _text(content) -> str:
@@ -218,14 +259,17 @@ def overlay_errors(events: list, ov_ep: dict, fld, samples) -> list:
 
 
 def expected_stop(events: list) -> str:
-    lim = Limits(**events[0]["limits"])
     stop, calls = events[-1], [e for e in events if e["type"] == "model_call"]
-    if stop["used"] >= lim.max_calls:
+    perr = [e for e in events if e["type"] == "provider_error"]
+    if perr:
+        return TERMINAL[perr[-1]["kind"]]
+    if (stop.get("inspect_limit") or {}).get("type") == "time":
+        return ag.TIME_LIMIT
+    if stop["used"] >= events[0]["limits"]["max_calls"]:
         return "attempt_exhaustion"
-    if stop["generated"] >= lim.generated_tokens:
-        return "generated_token_exhaustion"
-    if stop["context_used"] >= lim.context_max:
-        return "context_exhaustion"
+    last = calls[-1] if calls else {}
+    if last and not last["tool_calls"] and last.get("finish_reason") in ("length", "content_filter"):
+        return ag.PROVIDER_LENGTH if last["finish_reason"] == "length" else ag.REFUSAL
     return "normal_stop" if stop["used"] else "no_submission" if calls else "missing"
 
 
@@ -242,7 +286,8 @@ def derived_summary(events: list) -> dict:
             "first_passing_attempt": next((e["attempt"] for e in ev if e["passing"]), None),
             "constraint_failures": sum(1 for e in ev if not e["feasible"]),
             "safety_denials": sum(1 for e in subs if e["status"] == bs.SAFETY_DENIED),
-            "stop": events[-1]["reason"], "generated_tokens": events[-1]["generated"],
+            "stop": events[-1]["reason"], "usage": events[-1]["usage"], "summary_calls": events[-1]["summary_calls"],
+            "measurement_valid": events[-1]["measurement_valid"],
             "note": "descriptive, derived after execution; never fed back"}
 
 
@@ -343,7 +388,7 @@ def run(attempt: str, log=print) -> int:
         rep.add("AU08", "demo episodes: event integrity, rescoring (loss tol 1e-12), feedback strings, Inspect/endpoint/counter reconciliation",
                 demo_ok, "no errors", {k: v for k, v in ep_errs.items() if k in fx.DEMO_IDS})
         rep.add("AU09", "synthetic circle controls: same checks plus expected stop reasons",
-                all(not v for k, v in ep_errs.items() if k not in fx.DEMO_IDS) and len(ep_errs) == 9, "no errors",
+                all(not v for k, v in ep_errs.items() if k not in fx.DEMO_IDS) and len(ep_errs) == 4 + len(fx.control_fixtures()), "no errors",
                 {k: v for k, v in ep_errs.items() if k not in fx.DEMO_IDS})
         demo_roles = []
         for c in fx.DEMO_IDS:
@@ -370,9 +415,45 @@ def run(attempt: str, log=print) -> int:
             first = [e for e in all_events[c] if e["type"] == "model_call"][0]["request"]
             m = first["messages"]
             pok.append(m == [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user_message(by_id[c]["N"])}]
-                       and [t["function"]["name"] for t in first["tools"]] == ["submit"] and pr["curves"][c]["subsequent_requests_append_only"])
-        rep.add("AU12", "first request = exact system and user text, only submit, no injected material, append-only history; no hidden references",
-                all(pok), [True] * 4, pok)
+                       and [t["function"]["name"] for t in first["tools"]] == ["submit"] and pr["curves"][c]["subsequent_requests_append_only"]
+                       and not context_transition_errors(all_events[c])[0])
+        rep.add("AU12", "first request = exact system and user text, only submit, no injected material, append-only history "
+                "(demos never compact at W=65536); no hidden references", all(pok), [True] * 4, pok)
+        # native context (v002 8.1, 8.5a C04/C05)
+        nc = {}
+        c4 = all_events["C04-native-compaction"]
+        sums = [e for e in c4 if e["type"] == "summary_call"]
+        terr, ncomp = context_transition_errors(c4)
+        nc["C04_summary_paths"] = [(e["shape"], e["discarded"]) for e in sums]
+        nc["C04_paths_ok"] = nc["C04_summary_paths"] == [("continuation", False), ("continuation", True), ("standalone", False)]
+        nc["C04_markers_in_summaries"] = [fx.SUMMARY_MARKERS[0] in (sums[0].get("content") or ""),
+                                          fx.SUMMARY_MARKERS[1] in (sums[2].get("content") or "")] if len(sums) == 3 else []
+        nc["C04_compactions"], nc["C04_transition_errors"] = ncomp, terr
+        nc["C04_summary_roles_recorded"] = all(e["role"] == ag.SUMMARY for e in sums) and all(
+            e.get("role") == ag.TASK for e in c4 if e["type"] == "model_call")
+        nc["C04_counters_only_task"] = [e["used"] for e in c4 if e["type"] == "submission"] == list(range(1, 23))
+        nc["C04_normal_stop_after_task_reply"] = c4[-1]["reason"] == "normal_stop" and c4[-2]["type"] == "model_call"
+        nc["other_episodes_never_compact"] = all(not any(e["type"] == "summary_call" for e in ev) for k, ev in all_events.items()
+                                                 if k != "C04-native-compaction")
+        c5 = all_events["C05-context-overflow"]
+        pe = [e for e in c5 if e["type"] == "provider_error"]
+        nc["C05_overflow"] = (len(pe) == 1 and pe[0]["kind"] == "context_overflow" and (pe[0]["error"] or {}).get("code") == "context_length_exceeded"
+                              and pe[0]["usage_missing"] and c5[-1]["reason"] == "context_overflow" and c5[-1]["used"] == 1
+                              and all(e["seq"] < pe[0]["seq"] for e in c5 if e["type"] == "submission")
+                              and not any(e["type"] == "model_call" and e["seq"] > pe[0]["seq"] for e in c5))
+        ct = all_events["C05-time-limit"]
+        nc["C05_time_limit"] = (ct[-1]["reason"] == ag.TIME_LIMIT and (ct[-1].get("inspect_limit") or {}).get("type") == "time"
+                                and ct[-1]["unanswered_request"] == 1 and ct[-1]["used"] == 1 and ct[0]["time_limit_s"] == fx.TIME_LIMIT_S
+                                and not ct[-1]["measurement_valid"])
+        nc["usage_recorded_for_every_completed_generation"] = all(
+            e["usage"] is not None for ev in all_events.values() for e in ev if e["type"] in ("model_call", "summary_call", "raw_boundary_failure"))
+        rep.add("AU23", "native context: C04 continuation summary, discarded tool-calling summary reply, standalone fallback, "
+                "verified compaction transitions without a file pointer, counters from task calls only; C05 converted overflow "
+                "and operator time stop typed; demos and other controls never compact",
+                nc["C04_paths_ok"] and nc["C04_markers_in_summaries"] == [True, True] and ncomp == 2 and not terr
+                and all(v is True for k, v in nc.items() if k not in ("C04_summary_paths", "C04_markers_in_summaries",
+                                                                     "C04_compactions", "C04_transition_errors", "C04_paths_ok")),
+                "all true; 2 compactions", nc)
         # comparators
         comp = json.loads((priv / "comparators.json").read_text(encoding="utf-8"))["comparators"]
         cres = {}
@@ -489,7 +570,7 @@ def run(attempt: str, log=print) -> int:
         res, used_s = evd.resources(), evd.cumulative_verification_s() + (time.monotonic() - t0)
         caps_ok = (res["download_upper_bytes"] <= config.CAPS["download_bytes"] and res["incremental_disk_bytes"] <= config.CAPS["disk_bytes"]
                    and used_s <= config.CAPS["verification_s"])
-        rep.add("AU19", "Stage A caps: downloads <= 2 GiB, incremental disk <= 10 GiB, verification <= 180 min (I006), USD 0", caps_ok,
+        rep.add("AU19", "Stage A caps: downloads <= 2 GiB, incremental disk <= 10 GiB, verification <= 240 min across v001 and v002, USD 0", caps_ok,
                 config.CAPS, {"download_upper_bytes": res["download_upper_bytes"], "incremental_disk_bytes": res["incremental_disk_bytes"],
                               "verification_s": round(used_s, 1), "usd": 0})
         passed = all(c["status"] == "pass" for c in rep.checks)

@@ -41,7 +41,7 @@ class Rig:
         transport = httpx.MockTransport(lambda req: httpx.Response(200, json=self.script.pop(0)))
         monkeypatch.setattr(ag, "ChatOpenAI", functools.partial(
             ag.ChatOpenAI, http_async_client=httpx.AsyncClient(transport=transport)))
-        self.graph = ag.build_agent(self.ctl, "Submit code.", "System.", base_url="http://127.0.0.1:9/v1")
+        self.graph = ag.build_agent(self.ctl, "Submit code.", "System.", 65536, base_url="http://127.0.0.1:9/v1")
 
     def respond(self, kind, payload, used, tc):
         cid = str(tc.get("id"))
@@ -54,7 +54,7 @@ class Rig:
         return bs.format_feedback(bs.Outcome(status), used, 100) if status != bs.EVALUATED else f"ok {used}"
 
     def episode(self, start, *replies):
-        self.ctl.used, self.ctl.stop_reason, self.ctl.generated, self.ctl.context_used = start, None, 0, 0
+        self.ctl.used, self.ctl.stop_reason = start, None
         self.log.clear(), self.executed.clear()
         self.script[:] = [*replies, completion(text="Done.")]
         return asyncio.run(self.graph.ainvoke({"messages": [{"role": "user", "content": "Go."}]}))

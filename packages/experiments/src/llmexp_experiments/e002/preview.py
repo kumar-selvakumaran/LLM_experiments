@@ -10,6 +10,7 @@ from .. import config
 from llmexp_benchmarks import manifest as mf
 from llmexp_benchmarks import scorer as bs
 from llmexp_benchmarks.contour import EPS, R, Coeffs, Field
+from llmexp_harness import agent as ag
 from llmexp_harness import runner
 from llmexp_harness.agent import CODE_SCHEMA
 
@@ -17,7 +18,7 @@ from . import comparators as cmp
 from . import evidence as evd
 from . import fixtures as fx
 from . import viewer
-from .episode import EpisodeSpec, run_episode
+from .episode import GENERATIONS, EpisodeSpec, run_episode
 from .prompt import SYSTEM, TOOL_DESCRIPTION, TOOL_NAME, user_message
 
 COMPARATOR_SEED = 35011
@@ -48,11 +49,38 @@ def prompt_record(d, demo_ids) -> dict:
             "tools_on_wire": first.get("tools"), "tool_choice": first.get("tool_choice"),
             "parallel_tool_calls": first.get("parallel_tool_calls"), "framework_injected_material": injected,
             "subsequent_requests_append_only": not injected,
-            "counters": [{"event": c["id"], "max_tokens": c["max_tokens"], "usage": c["usage"],
-                          "generated_total": c["generated_total"]} for c in calls],
-            "limits": events[0]["limits"], "stop": events[-1],
+            "usage": [{"event": c["id"], "usage": c["usage"], "finish_reason": c["finish_reason"]} for c in calls],
+            "limits": events[0]["limits"], "model_profile": events[0]["model_profile"], "stop": events[-1],
             "transcript_event_ids": [e["id"] for e in events]}
+    out["native_context"] = native_context_record(d)
     return out
+
+
+def native_context_record(d, cid: str = "C04-native-compaction") -> dict:
+    """v002 8.4: the framework-injected context material for owner review, from the C04 compaction control: the
+    effective native policy, the literal summary instructions, each summary request and reply, and the task requests
+    that carry a summary and the kept tail."""
+    from deepagents.middleware.summarization import compute_summarization_defaults
+    from langchain_openai import ChatOpenAI
+    events = [json.loads(x) for x in (d / "private" / "controls" / f"{cid}.events.jsonl").read_text(encoding="utf-8").splitlines()]
+    prof = events[0]["model_profile"]
+    probe = ChatOpenAI(model=ag.MODEL_ALIAS, api_key="unused", base_url="http://127.0.0.1:9/v1", profile=prof)
+    gens = [e for e in events if e["type"] in GENERATIONS]
+    return {
+        "episode": cid, "model_profile": prof, "effective_policy": compute_summarization_defaults(probe),
+        "token_counter": "langchain_core count_tokens_approximately (characters / 4, 3 per message, tool schemas included)",
+        "input_headroom": 0.95, "history_offload": "declined by the episode-local backend: native fallback text, no file pointer",
+        "native_texts": {"continuation_instruction": ag.SUMMARY_CONTINUATION_TEXT,
+                         "standalone_prompt_before_messages": ag.SUMMARY_STANDALONE_PREFIX,
+                         "fallback_summary_prefix": ag.SUMMARY_FALLBACK_PREFIX},
+        "role_sequence": [{"event": e["id"], "type": e["type"], "role": e.get("role"), "shape": e.get("shape")} for e in gens],
+        "summary_calls": [{k: e.get(k) for k in ("id", "shape", "request", "content", "reasoning", "discarded",
+                                                 "raw_tool_calls", "finish_reason", "truncated", "usage", "run_id")}
+                          for e in events if e["type"] == "summary_call"],
+        "post_summary_task_requests": [{"event": e["id"], "messages": e["request"]["messages"]} for e in events
+                                       if e["type"] == "model_call" and len(e["request"]["messages"]) > 1
+                                       and str(e["request"]["messages"][1].get("content", "")).startswith(ag.SUMMARY_FALLBACK_PREFIX)],
+        "stop": events[-1]}
 
 
 def _edge_dump(html, profile, window) -> dict:
@@ -134,17 +162,19 @@ def run(attempt: str, log=print) -> int:
                 spec = EpisodeSpec(cid, "demo", geom, rec["N"], R * R, EPS, user_message(rec["N"]), f["steps"],
                                    curve_id=cid, labels=f["labels"])
                 r = episode(spec, "episodes")
-                r["elapsed_s"] = round(time.monotonic() - t, 1)
+                r.update(elapsed_s=round(time.monotonic() - t, 1), steps=len(f["steps"]))
                 rows.append(r)
                 log(f"{cid}: stop={r['stop']} calls={r['model_calls']} submissions={r['submissions']} {r['elapsed_s']}s")
             for cid, cf in fx.control_fixtures().items():
                 t = time.monotonic()
-                fixtures_meta[cid] = {"labels": cf["labels"], "kind": "control", "steps": cf["steps"],
-                                      "expect_stop": cf["expect_stop"], "expect_unused_steps": cf.get("expect_unused_steps", 0)}
+                expect = {k: cf[k] for k in ("expect_stop", "expect_unused_steps", "expect_summaries", "expect_measurement_valid",
+                                             "max_input_tokens", "time_limit") if k in cf}
+                fixtures_meta[cid] = {"labels": cf["labels"], "kind": "control", "steps": cf["steps"], **expect}
                 spec = EpisodeSpec(cid, "control", bs.CircleGeometry(), fx.CIRCLE_N, fx.CIRCLE_R2, fx.CIRCLE_EPS,
-                                   fx.circle_user(), cf["steps"], labels=cf["labels"])
+                                   fx.circle_user(), cf["steps"], labels=cf["labels"],
+                                   max_input_tokens=cf.get("max_input_tokens", config.CONTEXT_WINDOW), time_limit=cf.get("time_limit"))
                 r = episode(spec, "controls")
-                r["elapsed_s"], r["expect_stop"] = round(time.monotonic() - t, 1), cf["expect_stop"]
+                r.update(elapsed_s=round(time.monotonic() - t, 1), steps=len(cf["steps"]), **expect)
                 rows.append(r)
                 log(f"{cid}: stop={r['stop']} (expected {cf['expect_stop']}) calls={r['model_calls']} {r['elapsed_s']}s")
             result["episodes"] = rows
@@ -183,10 +213,7 @@ def run(attempt: str, log=print) -> int:
                                 "selftest_checks": {k: len(r.get("checks", [])) for k, r in runs.items()},
                                 "frame_ms_informational": st["frame_ms_informational"]}
             result["timings_s"]["viewer"] = round(time.monotonic() - t, 1)
-            bad = [r for r in rows if r.get("infrastructure_error") or r["unexpected_requests"]
-                   or r["model_calls"] != r["endpoint_records"] or r["model_calls"] != r["inspect_model_events"]
-                   or (r.get("expect_stop") and r["stop"] != r["expect_stop"])
-                   or (not r.get("expect_stop") and r["stop"] != "normal_stop")]
+            bad = [r for r in rows if episode_problems(r)]
             if bad:
                 raise SystemExit(f"episode checks failed: {[r['episode_id'] for r in bad]}")
             if not st["passed"] or unresolved:
@@ -198,6 +225,18 @@ def run(attempt: str, log=print) -> int:
             evd.write_once(d / "preview.json", result)
     log(f"preview {result['status']}: {d}")
     return 0
+
+
+def episode_problems(r: dict) -> list:
+    """Preview acceptance of one episode row against its fixture's expectations."""
+    gens, una = r["generations"], r["unanswered_requests"]
+    checks = {"infrastructure error": not r.get("infrastructure_error"), "unexpected requests": not r["unexpected_requests"],
+              "endpoint records": r["endpoint_records"] == gens + una == r["steps"] - r.get("expect_unused_steps", 0),
+              "Inspect model events": r["inspect_model_events"] in (gens, gens + una),
+              "stop": r["stop"] == r.get("expect_stop", "normal_stop"),
+              "summary calls": r["summary_calls"] == r.get("expect_summaries", 0),
+              "measurement validity": r["measurement_valid"] == r.get("expect_measurement_valid", True)}
+    return [k for k, ok in checks.items() if not ok]
 
 
 VIEWPORTS = ((1280, 720), (1440, 900))
@@ -213,7 +252,9 @@ def screenshot_plan() -> list:
             ("code.png", "ep=demo-d4-o1&t=3&code=1&theme=dark", (1440, 900), "code panel: highlighted code, lines changed since the previous submission"),
             ("hover-path.png", "ep=demo-d4-o1&t=3&hover=10&theme=dark", (1440, 900), "hovered point: its whole path"),
             ("light-theme.png", "ep=demo-d6-o2&t=3&theme=light", (1440, 900), "light theme"),
-            ("control-1280x720.png", "ep=C03-budget-overflow&t=8&theme=dark", (1280, 720), "99-step control: outcome timeline and loss line")]
+            ("control-1280x720.png", "ep=C03-budget-overflow&t=8&theme=dark", (1280, 720), "99-step control: outcome timeline and loss line"),
+            ("framework-summary.png", f"ep=C04-native-compaction&t={fx.C04_BIG[0] + 2}&theme=dark", (1440, 900),
+             "native compaction control: the framework-initiated summary step (no submission, no new points)")]
 
 
 OPERATOR_README = """# E002 Stage A replay, attempt {attempt}
@@ -236,7 +277,7 @@ Private, local and read-only. Scripted fixtures only; not model output.
 - Plot: points glide from each submission to the next (nearest-match pairing, display only; settled points are the exact submitted values). Paths show where each point came from. Earlier submissions appear as ghosts, fainter further back (Earlier: 0, 1, 2, 3, 5 or All; default 3).
 - Plot: wheel zoom at the pointer, drag to pan, double-click or Reset view. Toggles: True curve, Paths. Hover a point to follow its path.
 - Timeline: Play/Pause, previous and next step, speed. The bar is coloured by each step's outcome; the line above is the loss (log scale; hover for values). Click or drag to move.
-- Steps: one card per model call with its outcome (symbol and word), action, all reasoning and text, and the feedback under "What the agent was told".
+- Steps: one card per model call with its outcome (symbol and word), action, all reasoning and text, and the feedback under "What the agent was told". A "Framework summary" card is a summary the framework asked the same model to write when the conversation neared its window: it is not a submission and adds no points.
 - Code: Show code, View code or C slides the code in, with lines changed since the previous submission marked; Back to plot or Esc returns.
 - Keyboard: Space play or pause, Left and Right step, Home and End, C code, Esc back.
 
@@ -261,6 +302,7 @@ Tick each item in the running viewer. Automated equivalents are in selftest.json
 - [ ] Points glide between submissions; paths and earlier ghosts make the trajectory readable; Earlier 0 and All work.
 - [ ] Rule breaks: amber ring for too close, red square for outside the square; a step without new points shows the last points faded with a notice.
 - [ ] Each card shows the outcome (symbol and word), the action and all reasoning and text; feedback under "What the agent was told".
+- [ ] Control C04: "Framework summary" cards show the summary text and how it was asked; the discarded reply says nothing ran or counted; no new points.
 - [ ] Show code, View code and C slide the code in with changed lines marked; Back to plot and Esc return.
 - [ ] The loss line marks the current step; hovering the timeline shows step, outcome and loss.
 - [ ] Wheel zoom at the pointer, drag to pan, Reset view and double-click; hovering a point follows its path.

@@ -144,6 +144,12 @@ def test_ambiguous_mappings_raise(case, match, raw_known):
     assert (e.value.raw is not None) == raw_known
 
 
+def task_filter(run, *args):
+    """strict_calls for a generation the request guard admitted as a task call."""
+    run.current = {"role": "task", "run_id": "unit", "shape": "task"}
+    return run.strict_calls(*args)
+
+
 def unit_run(used=0):
     spec = EpisodeSpec("U", "control", bs.CircleGeometry(), fx.CIRCLE_N, fx.CIRCLE_R2, fx.CIRCLE_EPS, "u", [])
     run = EpisodeRun(spec, worker=None)  # no worker: nothing in these tests may execute
@@ -160,7 +166,7 @@ def test_ambiguous_response_charges_every_raw_attempt_then_stops(monkeypatch, st
     ev, _ = event(raw)
     monkeypatch.setattr(run, "newest_model_event", lambda: ev)
     with pytest.raises(RawBoundaryError, match="duplicate"):
-        asyncio.run(run.strict_calls(None, ev.output, None))
+        asyncio.run(task_filter(run, None, ev.output, None))
     kinds = ["invalid"] * 3 if start == 0 else ["invalid", "invalid", "overflow"]
     used = [1, 2, 3] if start == 0 else [99, 100, 100]
     assert [(s["call_id"], s["request_kind"], s["used"]) for s in run.submissions] == list(zip(["d", "d", "e"], kinds, used))
@@ -176,7 +182,7 @@ def test_unknown_raw_count_charges_nothing(monkeypatch):
     ev, _ = event([fcall("a")])
     monkeypatch.setattr(run, "newest_model_event", lambda: None)
     with pytest.raises(RawBoundaryError, match="no fresh"):
-        asyncio.run(run.strict_calls(None, ev.output, None))
+        asyncio.run(task_filter(run, None, ev.output, None))
     fail = [e for e in run.log.events if e["type"] == "raw_boundary_failure"]
     assert run.submissions == [] and run.ctl.used == 0 and fail[0]["accounting"] == "unknown"
 
@@ -185,11 +191,11 @@ def test_filter_passes_valid_responses_through_and_replaces_invalid(monkeypatch)
     run = unit_run()
     ev, _ = event([fcall("a"), fcall("b", VALID2)])
     monkeypatch.setattr(run, "newest_model_event", lambda: ev)
-    assert asyncio.run(run.strict_calls(None, ev.output, None)) is None
-    assert [r["representation"] for r in run.raw_record] == ["unchanged", "unchanged"]
+    assert asyncio.run(task_filter(run, None, ev.output, None)) is None
+    assert [r["representation"] for r in run.pending["raw_tool_calls"]] == ["unchanged", "unchanged"]
     ev2, _ = event([fcall("a"), custom("u"), fcall("c", "print(1)")])
     monkeypatch.setattr(run, "newest_model_event", lambda: ev2)
-    out = asyncio.run(run.strict_calls(None, ev2.output, None))
+    out = asyncio.run(task_filter(run, None, ev2.output, None))
     assert [(c.id, c.arguments) for c in out.message.tool_calls] == [("a", {"code": GOOD}), ("u", {}), ("c", {})]
     assert ev2.output.message.tool_calls[1].arguments == {"code": "print(1)"}  # the logged model event stays raw
     assert run.ctl.used == 0  # the filter itself charges nothing on a valid mapping
@@ -216,6 +222,19 @@ def raw_step(text, raws, tokens=64):
 MIXED = [fcall("v1"), fcall("bare", "print(1)"), fcall("yaml", INVALID_ARGS["YAML mapping"]),
          fcall("dupkey", INVALID_ARGS["duplicate key"]), fcall("quotes", INVALID_ARGS["trailing quotes"]),
          fcall("nan", INVALID_ARGS["NaN"]), custom("custom"), fcall("v2", VALID2)]
+
+
+def test_real_path_long_arguments_resolved(docker_image, tmp_path):
+    """A05-R2 on the real path with arguments long enough for Inspect's live transcript to condense the provider call
+    into attachment:// references: the raw boundary reads the resolved raw text, so a valid long submission is
+    evaluated, never charged as invalid."""
+    code = "# padding " + "x" * 3000 + "\n" + GOOD
+    r, ev, requests = real_episode(tmp_path, "I008-long", [raw_step("Long code.", [fcall("long", json.dumps({"code": code}))]),
+                                                           fx.step("Stopping.")])
+    subs = [e for e in ev if e["type"] == "submission"]
+    assert r["stop"] == "normal_stop" and [(s["status"], s["objective"]) for s in subs] == [(bs.EVALUATED, 0.0)]
+    assert subs[0]["code"] == code and len(requests) == 1
+    assert [c["representation"] for c in ev[1]["raw_tool_calls"]] == ["unchanged"]
 
 
 def test_real_path_mixed_raw_calls(docker_image, tmp_path):
